@@ -6,7 +6,7 @@ A client side playground for auditing JWT, JWE and JWK material. Paste a token, 
 
 **Live demo:** https://solohackerzorg.github.io/jose-lab/
 
-Nothing you paste leaves your browser. Analysis runs entirely in local JavaScript, with no network calls, no storage and no tracking.
+Nothing you paste leaves your browser. Analysis runs entirely in local JavaScript with no tracking. Two explicit exceptions: the optional live JWKS fetch (only when you enter an issuer URL and press Fetch) and opt-in local history (off by default, stored only in your browser).
 
 ## What it checks
 
@@ -39,6 +39,11 @@ Nothing you paste leaves your browser. Analysis runs entirely in local JavaScrip
 - **x5c and nested JWT** leaf certificate validity dates parsed from DER, nested tokens flagged for separate audit.
 - **Attack library** alg none, duplicate keys, kid traversal and SQL injection, crit bypass, embedded jwk and key confusion setup, each with the lesson and defense.
 - **Shareable findings** a link that carries findings only, never the token, claims or key material.
+- **Live JWKS fetch** enter an issuer JWKS URL to fetch and analyze its keys, with key rotation (added/removed `kid`) against the previous fetch. Honest CORS limit: if the issuer does not send `Access-Control-Allow-Origin` for the page, the browser blocks the read and JOSE Lab says so, with paste-the-JSON as fallback. Plaintext http key URLs are refused except localhost.
+- **Token diff** compare two tokens or key sets: header, payload, `kid` and score changes.
+- **Local history** opt-in, off by default. When enabled, the last 20 analyzed inputs are kept in browser localStorage on your device only, with one-click restore and clear.
+- **Theme, shortcuts, command palette** light/dark theme, `Ctrl/Cmd+K` command palette with arrow-key navigation, `Ctrl+Enter` to analyze, `Alt+T` for theme. Skip link, labelled controls, visible focus and screen-reader announcements for score and findings.
+- **Robustness** fuzz-tested analyzer: malformed, deeply nested and oversized inputs are rejected with findings instead of crashing. A 2,000-key JWKS analyzes in well under a second.
 
 ## CLI and GitHub Action
 

@@ -106,3 +106,87 @@ console.log(`cycle2 ok, total ${n} tests passed`);
  assert.ok(b64.score!==undefined&&b64.fingerprint.length);
  console.log("v3 ok");
 }
+
+// v3.1 suggestions: JWKS fetch, diff, history, commands, fuzz, large JWKS performance
+{
+  const core = await import("../docs/core.js");
+  const { fetchJWKS, diffTokens, createHistoryEntry, addHistoryEntry, sanitizeHistory, filterCommands, analyze, textToB64url } = core;
+
+  // Live JWKS fetch with injected fetch: success, rotation, CORS honesty, guards
+  const jwksDoc = { keys: [
+    { kty: "RSA", kid: "k1", n: "sXchDaQebHnPiGvyDOAT4saGEUetSyo9MKLOoWFsueri23bOdgWp4Dy1WlUMUzewgfBWep4bRNLq7h-9Ql9pQzU7Cj7xOa7sE3p8r7h0", e: "AQAB" },
+    { kty: "EC", kid: "k2", crv: "P-256", x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU", y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0" },
+  ]};
+  const fakeFetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(jwksDoc) });
+  const fetched = await fetchJWKS("https://issuer.example/.well-known/jwks.json", { fetchImpl: fakeFetch, previousKids: ["k1", "old"] });
+  assert.equal(fetched.keyCount, 2); assert.deepEqual(fetched.kids, ["k1", "k2"]);
+  assert.deepEqual(fetched.rotation.added, ["k2"]); assert.deepEqual(fetched.rotation.removed, ["old"]);
+  assert.ok(fetched.analysis.findings.length > 0, "fetched JWKS analyzed");
+  let msg = ""; try { await fetchJWKS("http://issuer.example/jwks.json", { fetchImpl: fakeFetch }); } catch (e) { msg = e.message; }
+  assert.match(msg, /must use https/, "plaintext JWKS refused");
+  msg = ""; try { await fetchJWKS("https://issuer.example/jwks.json", { fetchImpl: async () => { throw new TypeError("Failed to fetch"); } }); } catch (e) { msg = e.message; }
+  assert.match(msg, /CORS/, "CORS failure explained honestly");
+  msg = ""; try { await fetchJWKS("https://issuer.example/jwks.json", { fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => '{"nope":1}' }) }); } catch (e) { msg = e.message; }
+  assert.match(msg, /keys.*array/, "non-JWKS JSON refused");
+  msg = ""; try { await fetchJWKS("not a url", { fetchImpl: fakeFetch }); } catch (e) { msg = e.message; }
+  assert.match(msg, /valid JWKS URL/, "bad URL refused");
+
+  // Token diff
+  const tokA = textToB64url('{"alg":"HS256","typ":"JWT","kid":"a"}') + "." + textToB64url('{"sub":"1","role":"user","exp":4102444800}') + ".eA";
+  const tokB = textToB64url('{"alg":"none","typ":"JWT","kid":"b"}') + "." + textToB64url('{"sub":"1","role":"admin","aud":"api","exp":4102444800}') + ".";
+  const d = diffTokens(tokA, tokB);
+  assert.ok(d.changes.some(c => c.path === "header.alg" && c.before === "HS256" && c.after === "none"), "diff alg");
+  assert.ok(d.changes.some(c => c.path === "payload.role" && c.type === "changed"), "diff role");
+  assert.ok(d.changes.some(c => c.path === "payload.aud" && c.type === "added"), "diff added claim");
+  assert.ok(d.scoreDelta < 0, "diff score drops for alg none");
+  assert.equal(diffTokens(tokA, tokA).changes.length, 0, "identical tokens no diff");
+  const kd = diffTokens(JSON.stringify({ keys: [{ kty: "RSA", kid: "a", n: "abc", e: "AQAB" }] }),
+                        JSON.stringify({ keys: [{ kty: "RSA", kid: "b", n: "abc", e: "AQAB" }] }));
+  assert.ok(kd.changes.some(c => c.path === "keys.kid" && c.type === "added" && c.after === "b"), "diff kid rotation");
+
+  // History helpers: dedupe, cap, sanitize hostile stored data
+  let hist = [];
+  const e1 = createHistoryEntry(tokA, analyze(tokA), new Date("2026-12-29T00:00:00Z"));
+  hist = addHistoryEntry(hist, e1); hist = addHistoryEntry(hist, e1);
+  assert.equal(hist.length, 1, "history dedupes exact input");
+  for (let i = 0; i < 30; i++) hist = addHistoryEntry(hist, createHistoryEntry(tokA + i, analyze(tokA)));
+  assert.equal(hist.length, 20, "history capped at 20");
+  const clean = sanitizeHistory([{ input: "x", kind: "<script>", score: "bad" }, { input: 42 }, null, "junk"]);
+  assert.equal(clean.length, 1); assert.equal(clean[0].score, null, "history sanitize coerces score");
+
+  // Command palette filtering
+  const cmds = [{ title: "Analyze main input", hint: "Ctrl Enter" }, { title: "Toggle theme", hint: "Alt T" }, { title: "Fetch live JWKS", hint: "CORS" }];
+  assert.equal(filterCommands(cmds, "").length, 3);
+  assert.equal(filterCommands(cmds, "jwks")[0].title, "Fetch live JWKS");
+  assert.equal(filterCommands(cmds, "tgl")[0].title, "Toggle theme", "fuzzy subsequence match");
+  assert.equal(filterCommands(cmds, "zzzz").length, 0);
+
+  // Fuzz robustness: seeded mutations and hostile shapes never throw
+  let seed = 123456789;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=.{}[]\"':,NaNInfinitytruefalsenull \n\t\x00\xff";
+  for (let i = 0; i < 600; i++) {
+    const len = Math.floor(rnd() * 400);
+    let s = ""; for (let j = 0; j < len; j++) s += alphabet[Math.floor(rnd() * alphabet.length)];
+    if (i % 3 === 0) s = tokA.split("").map(c => rnd() < 0.08 ? alphabet[Math.floor(rnd() * alphabet.length)] : c).join("");
+    const r = analyze(s);
+    assert.ok(r && Array.isArray(r.findings), "fuzz analyze returns findings, case " + i);
+  }
+  for (const hostile of ["", "   ", ".", "..", "....", "{}", "[]", '{"keys":"nope"}', '{"keys":[null,42,"x",[]]}',
+      "[".repeat(5000), "{".repeat(5000), "a".repeat(300000), textToB64url("[".repeat(2000)) + ".eA.eA",
+      '{"kty":"RSA","kid":{},"n":123,"e":[]}', null, undefined, 42, {}]) {
+    const r = analyze(hostile);
+    assert.ok(r && Array.isArray(r.findings), "hostile input handled: " + String(hostile).slice(0, 30));
+  }
+  assert.match(analyze("a".repeat(2100000)).error, /2 MB/, "oversized input refused");
+
+  // Performance: large JWKS (2000 RSA keys) stays responsive
+  const bigN = Buffer.alloc(256, 0xb7).toString("base64url");
+  const big = JSON.stringify({ keys: Array.from({ length: 2000 }, (_, i) => ({ kty: "RSA", kid: "k" + i, n: bigN, e: "AQAB", use: "sig", alg: "RS256" })) });
+  const t0 = performance.now();
+  const bigResult = analyze(big);
+  const elapsed = performance.now() - t0;
+  assert.equal(bigResult.keys.length, 2000, "large JWKS all keys analyzed");
+  assert.ok(elapsed < 5000, `large JWKS analyzed in ${elapsed.toFixed(0)} ms (limit 5000 ms)`);
+  console.log(`v3.1 ok (large JWKS 2000 keys in ${elapsed.toFixed(0)} ms)`);
+}

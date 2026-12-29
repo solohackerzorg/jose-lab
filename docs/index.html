@@ -31,37 +31,59 @@ pre{background:#040a14;border:1px solid #132c4f;border-radius:12px;padding:14px;
 .muted{color:#8ea6c2;font-size:13px;line-height:1.6}.score{font-size:15px;color:#cfe6ff}
 footer{margin-top:26px;color:#7f96b3;font-size:13px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 a{color:#2ee6a8}
-</style></head><body><div class="wrap">
-<header><div class="logo"><img src="favicon.svg" alt="JOSE Lab logo" width="52" height="52"><div><h1>JOSE <span>Lab</span></h1><div class="sub">JWT, JWE and JWK security playground</div></div></div><div class="pill">100% client side. Tokens never leave this browser.</div></header>
+:focus-visible{outline:3px solid #2ee6a8;outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:12px;top:-60px;background:#2ee6a8;color:#032015;padding:10px 14px;border-radius:10px;font-weight:800;z-index:20}.skip:focus{top:12px}
+body.light{background:#eef4fb;color:#10233c;background-image:linear-gradient(#d7e4f2 1px,transparent 1px),linear-gradient(90deg,#d7e4f2 1px,transparent 1px)}
+body.light .card{background:#ffffff;border-color:#b9cde4;box-shadow:0 14px 36px #35507022}
+body.light .card h3{color:#17548f}body.light .sub,body.light .muted,body.light footer{color:#43597a}
+body.light .hero p{color:#334d6e}body.light textarea,body.light input,body.light select{background:#f7fbff;color:#0b2a1c;border-color:#a9c2dc}
+body.light pre{background:#f2f7fd;color:#17365c;border-color:#c3d5ea}body.light button{background:#e8f1fb;color:#10233c;border-color:#9db9d6}
+body.light button.primary{background:#087f5b;color:#fff;border-color:#087f5b}body.light .finding{background:#f4f8fd;border-color:#c3d5ea}
+body.light .pill{background:#e2f6ee;color:#065f46;border-color:#7fc9ae}body.light .samples button{background:#e2f6ee}
+body.light .score{color:#17365c}
+dialog#palette{border:1px solid #24507f;border-radius:16px;background:#0a1628;color:#e8f2ff;width:min(560px,92vw);padding:16px}
+dialog#palette::backdrop{background:#02060fcc}
+body.light dialog#palette{background:#fff;color:#10233c}
+#paletteList{margin-top:10px;display:grid;gap:6px;max-height:50vh;overflow:auto}
+#paletteList button{text-align:left;display:flex;justify-content:space-between;gap:12px}
+#paletteList button[aria-selected="true"]{border-color:#2ee6a8;background:#12365e;color:#fff}
+.history-item{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;margin-top:8px}
+kbd{font-family:ui-monospace,monospace;background:#12365e;color:#cfe6ff;border-radius:6px;padding:2px 6px;font-size:12px}
+</style></head><body><a class="skip" href="#main">Skip to analyzer</a><div class="wrap">
+<header><div class="logo"><img src="favicon.svg" alt="JOSE Lab logo" width="52" height="52"><div><h1>JOSE <span>Lab</span></h1><div class="sub">JWT, JWE and JWK security playground</div></div></div><div class="row" style="margin:0"><span class="pill">Analysis is client side. Tokens never leave this browser.</span>
+<button type="button" id="themeToggle" aria-pressed="false">Light theme</button>
+<button type="button" id="paletteBtn" aria-haspopup="dialog">Commands <kbd>Ctrl K</kbd></button></div></header>
 <section class="hero"><h2>Decode the token.<br>Audit the mistakes parsers miss.</h2><p>Duplicate JSON keys, crit abuse, NaN dates, alg none, key confusion, weak PBES2 parameters and wrong AES-GCM IV or tag lengths, checked locally with plain explanations.</p></section>
+<main id="main">
 <div class="grid">
-<section class="card"><h3>Input</h3>
-<textarea id="input" spellcheck="false" placeholder="Paste a JWT, a compact JWE, or a JWK / JWKS JSON object"></textarea>
+<section class="card" aria-labelledby="inputHeading"><h3 id="inputHeading">Input</h3>
+<label class="sr-only" for="input">JWT, JWE or JWK input</label><textarea id="input" spellcheck="false" placeholder="Paste a JWT, a compact JWE, or a JWK / JWKS JSON object"></textarea>
 <div class="row samples" id="samples"></div>
 <div class="row"><button class="primary" id="analyze">Analyze</button><button id="copy">Copy report</button><button id="print">Print / PDF report</button><button id="weak">Check weak HS secret</button><button id="clear">Clear</button></div>
-<p class="muted">No network calls are made for analysis. Signature verification and decryption still belong on your server with pinned keys and an algorithm allowlist.</p>
+<p class="muted">Analysis makes no network calls. The only network feature is the optional JWKS fetch below, which runs only when you enter a URL and press Fetch. Signature verification and decryption still belong on your server with pinned keys and an algorithm allowlist.</p>
 </section>
-<section class="card"><h3>Findings</h3><div class="score" id="score">Paste a token or load a sample.</div><div id="findings"></div>
-<h3 style="margin-top:20px">Decoded</h3><pre id="decoded">Nothing decoded yet.</pre></section>
+<section class="card" aria-labelledby="findingsHeading"><h3 id="findingsHeading">Findings</h3><div class="score" id="score" role="status" aria-live="polite">Paste a token or load a sample.</div><div id="findings" aria-live="polite" aria-label="Analysis findings"></div>
+<h3 style="margin-top:20px">Decoded</h3><pre id="decoded" aria-label="Decoded token structure" tabindex="0">Nothing decoded yet.</pre></section>
 </div>
 
 <section class="grid" style="margin-top:18px">
 <div class="card"><h3>Sign / Verify / Build</h3>
 <label class="muted">Secret (HS) or public key PEM/JWK (RS/ES verify)</label>
-<textarea id="key" style="min-height:80px" placeholder="shared secret, or -----BEGIN PUBLIC KEY-----, or JWK JSON"></textarea>
-<div class="row"><select id="alg" style="width:auto"><option>HS256</option><option>HS384</option><option>HS512</option></select>
+<label class="sr-only" for="key">Verification key or secret</label><textarea id="key" style="min-height:80px" placeholder="shared secret, or -----BEGIN PUBLIC KEY-----, or JWK JSON"></textarea>
+<div class="row"><label class="sr-only" for="alg">Signing algorithm</label><select id="alg" style="width:auto"><option>HS256</option><option>HS384</option><option>HS512</option></select>
 <button id="sign">Sign payload below</button><button id="verify">Verify input token</button></div>
 <label class="muted">Builder claims JSON</label>
-<textarea id="claims" style="min-height:90px">{"sub":"123","iss":"https://issuer.example","aud":"api","exp":4102444800}</textarea>
+<label class="sr-only" for="claims">Builder claims JSON</label><textarea id="claims" style="min-height:90px">{"sub":"123","iss":"https://issuer.example","aud":"api","exp":4102444800}</textarea>
 <div class="row"><button id="build">Build token</button></div><pre id="signOut">Ready.</pre></div>
 <div class="card"><h3>Keys: generate, convert, thumbprint</h3>
-<div class="row"><select id="keyKind" style="width:auto"><option>EC</option><option>RSA</option><option>oct</option></select>
+<div class="row"><label class="sr-only" for="keyKind">Key type to generate</label><select id="keyKind" style="width:auto"><option>EC</option><option>RSA</option><option>oct</option></select>
 <button id="gen">Generate JWK</button><button id="thumb">Thumbprint of key box</button></div>
-<textarea id="keyBox" style="min-height:150px" placeholder="JWK JSON or PEM here"></textarea>
+<label class="sr-only" for="keyBox">JWK or PEM key</label><textarea id="keyBox" style="min-height:150px" placeholder="JWK JSON or PEM here"></textarea>
 <div class="row"><button id="pem2jwk">PEM to JWK</button><button id="jwk2pem">JWK to PEM</button></div>
 <pre id="keyOut">Private keys stay in this tab. Never paste production keys into any website, including this one.</pre></div>
 <div class="card"><h3>Claim policy</h3>
-<textarea id="policy" style="min-height:90px">{"required":["iss","aud","sub","exp"],"iss":"https://issuer.example","aud":"api","maxLifetimeSeconds":86400}</textarea>
+<label class="sr-only" for="policy">Claim policy JSON</label><textarea id="policy" style="min-height:90px">{"required":["iss","aud","sub","exp"],"iss":"https://issuer.example","aud":"api","maxLifetimeSeconds":86400}</textarea>
 <div class="row"><button id="policyBtn">Check input token against policy</button></div><pre id="policyOut">Ready.</pre></div>
 <div class="card"><h3>Attack library + share findings</h3>
 <div class="row samples" id="attacks"></div>
@@ -69,10 +91,42 @@ a{color:#2ee6a8}
 <div class="row"><button id="share">Copy shareable findings link</button></div>
 <pre id="shareOut">Share link carries findings only, never the token.</pre></div>
 </section>
+<section class="grid" style="margin-top:18px" aria-label="JWKS, diff and history tools">
+<div class="card"><h3>Live JWKS fetch</h3>
+<label class="muted" for="jwksUrl">Issuer JWKS URL (https)</label>
+<input id="jwksUrl" type="url" inputmode="url" placeholder="https://issuer.example/.well-known/jwks.json" autocomplete="off">
+<div class="row"><button type="button" id="jwksFetch" class="primary">Fetch and analyze JWKS</button></div>
+<p class="muted">Honest limit: browsers enforce CORS. If the issuer does not send <code>Access-Control-Allow-Origin</code> for this page, the fetch is blocked even though the URL works in curl. Paste the JWKS JSON into the main input as a fallback. Fetching again shows key rotation (added and removed kid values) against the previous fetch in this tab.</p>
+<pre id="jwksOut" aria-live="polite">No JWKS fetched yet.</pre></div>
+<div class="card"><h3>Token diff</h3>
+<label class="muted" for="diffInput">Second token or JWKS to compare against the main input</label>
+<textarea id="diffInput" style="min-height:110px" placeholder="Paste the second JWT, JWE or JWKS"></textarea>
+<div class="row"><button type="button" id="diffBtn" class="primary">Compare with main input</button></div>
+<pre id="diffOut" aria-live="polite">Diff shows header, payload, kid and score changes.</pre></div>
+<div class="card"><h3>Local history</h3>
+<label class="muted"><input type="checkbox" id="historyEnabled" style="width:auto"> Save analyzed inputs in this browser (localStorage)</label>
+<p class="muted">Off by default because tokens are sensitive. When on, the last 20 analyzed inputs are stored only on this device so you can restore them. Nothing is uploaded. Clear history before sharing this device.</p>
+<div class="row"><button type="button" id="historyClear">Clear history</button></div>
+<div id="historyList" aria-live="polite"><p class="muted">History is empty.</p></div></div>
+<div class="card"><h3>Keyboard shortcuts</h3>
+<p class="muted"><kbd>Ctrl</kbd>+<kbd>K</kbd> or <kbd>Cmd</kbd>+<kbd>K</kbd> command palette<br>
+<kbd>Ctrl</kbd>+<kbd>Enter</kbd> analyze main input<br>
+<kbd>Alt</kbd>+<kbd>T</kbd> toggle theme<br>
+<kbd>Esc</kbd> close command palette</p>
+<p class="muted">Every control is reachable by keyboard with a visible focus ring. Findings and score are announced to screen readers.</p></div>
+</section>
+</main>
+<dialog id="palette" aria-labelledby="paletteHeading">
+<h3 id="paletteHeading" style="margin-top:0">Command palette</h3>
+<label class="sr-only" for="paletteInput">Search commands</label>
+<input id="paletteInput" type="search" placeholder="Type to filter commands" autocomplete="off" aria-controls="paletteList">
+<div id="paletteList" role="listbox" aria-label="Commands"></div>
+<div class="row"><button type="button" id="paletteClose">Close</button></div>
+</dialog>
 <footer><span>Built by Muhammad Naseer, collaborator on latchset/jwcrypto.</span><span><a href="https://github.com/solohackerzorg/jose-lab">GitHub</a> · <a href="https://github.com/solohackerzorg">solohackerzorg</a></span></footer>
 </div>
 <script type="module">
-import { analyze, reportText, checkWeakHSSecret, signHS, verifyHS, verifyAsymmetric, buildToken, generateJWK, pemToJwk, jwkToPem, jwkThumbprint, checkClaimPolicy, ATTACK_LIBRARY, encodeShareableFindings, decodeShareableFindings } from "./core.js";
+import { analyze, reportText, checkWeakHSSecret, signHS, verifyHS, verifyAsymmetric, buildToken, generateJWK, pemToJwk, jwkToPem, jwkThumbprint, checkClaimPolicy, ATTACK_LIBRARY, encodeShareableFindings, decodeShareableFindings, fetchJWKS, diffTokens, createHistoryEntry, addHistoryEntry, sanitizeHistory, filterCommands } from "./core.js";
 const samples = {
  "Clean JWT":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImtleS0xIn0.eyJzdWIiOiIxMjMiLCJuYW1lIjoiRGVtbyIsImlhdCI6MTczNTY4OTYwMCwiZXhwIjo0MTAyNDQ0ODAwfQ.ZGVtby1zaWduYXR1cmUtbm90LXJlYWw",
  "alg none":"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiIsImV4cCI6NDEwMjQ0NDgwMH0.",
@@ -83,7 +137,7 @@ const samples = {
 };
 const input=document.querySelector("#input"), findings=document.querySelector("#findings"), decoded=document.querySelector("#decoded"), score=document.querySelector("#score");
 let last=null;
-for (const [name,value] of Object.entries(samples)) { const b=document.createElement("button"); b.textContent=name; b.onclick=()=>{input.value=value; run();}; document.querySelector("#samples").append(b); }
+for (const [name,value] of Object.entries(samples)) { const b=document.createElement("button"); b.type="button"; b.textContent=name; b.onclick=()=>{input.value=value; run();}; document.querySelector("#samples").append(b); }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function run(){
   if(!input.value.trim()){score.textContent="Paste a token or load a sample.";findings.innerHTML="";decoded.textContent="Nothing decoded yet.";return;}
@@ -112,8 +166,124 @@ $("#thumb").onclick=async()=>{try{show("#keyOut",{thumbprint:await jwkThumbprint
 $("#pem2jwk").onclick=async()=>{try{const j=await pemToJwk($("#keyBox").value);$("#keyBox").value=JSON.stringify(j,null,2);show("#keyOut",j);}catch(e){show("#keyOut","Error: "+e.message);}};
 $("#jwk2pem").onclick=async()=>{try{show("#keyOut",await jwkToPem(JSON.parse($("#keyBox").value)));}catch(e){show("#keyOut","Error: "+e.message);}};
 $("#policyBtn").onclick=()=>{try{if(!last)run();show("#policyOut",checkClaimPolicy(last.payload||{},{...JSON.parse($("#policy").value),alg:last.header?.alg}));}catch(e){show("#policyOut","Error: "+e.message);}};
-for(const a of ATTACK_LIBRARY){const b=document.createElement("button");b.textContent=a.name;b.onclick=()=>{input.value=a.token;$("#attackLesson").textContent=a.lesson;run();};$("#attacks").append(b);}
+for(const a of ATTACK_LIBRARY){const b=document.createElement("button");b.type="button";b.textContent=a.name;b.onclick=()=>{input.value=a.token;$("#attackLesson").textContent=a.lesson;run();};$("#attacks").append(b);}
 $("#share").onclick=async()=>{if(!last)run();const link=location.origin+location.pathname+"#findings="+encodeShareableFindings(last);await navigator.clipboard.writeText(link);show("#shareOut",link);};
 if(location.hash.startsWith("#findings=")){try{const shared=decodeShareableFindings(location.hash.slice(10));score.textContent="Shared findings ("+shared.kind+")";findings.innerHTML=shared.findings.map(x=>`<div class="finding ${esc(x.level)}"><span class="tag">${esc(x.level)}</span><span>${esc(x.message)}</span></div>`).join("");decoded.textContent=shared.note;}catch{}}
 
+
+// v3.1 UI: theme, JWKS fetch, diff, history, shortcuts, command palette
+const themeBtn=$("#themeToggle");
+function setTheme(light,persist=true){
+  document.body.classList.toggle("light",light);
+  themeBtn.textContent=light?"Dark theme":"Light theme";
+  themeBtn.setAttribute("aria-pressed",String(light));
+  if(persist) try{localStorage.setItem("jose-lab-theme",light?"light":"dark");}catch{}
+}
+(function initTheme(){
+  let stored=null; try{stored=localStorage.getItem("jose-lab-theme");}catch{}
+  setTheme(stored?stored==="light":matchMedia("(prefers-color-scheme: light)").matches,false);
+})();
+themeBtn.onclick=()=>setTheme(!document.body.classList.contains("light"));
+
+let previousKids=null;
+$("#jwksFetch").onclick=async e=>{
+  const btn=e.currentTarget; btn.disabled=true; btn.textContent="Fetching...";
+  try{
+    const r=await fetchJWKS($("#jwksUrl").value,{previousKids});
+    previousKids=r.kids;
+    input.value=JSON.stringify(r.document,null,2); run();
+    show("#jwksOut",{url:r.url,fetchedAt:r.fetchedAt,keyCount:r.keyCount,kids:r.kids,
+      rotation:r.rotation||"First fetch in this tab. Fetch again to see added and removed kid values.",
+      score:r.analysis.score,grade:r.analysis.grade,
+      findings:r.analysis.findings.map(x=>x.level+": "+x.message)});
+  }catch(err){ show("#jwksOut","Error: "+err.message); }
+  btn.disabled=false; btn.textContent="Fetch and analyze JWKS";
+};
+
+$("#diffBtn").onclick=()=>{
+  try{
+    const d=diffTokens(input.value,$("#diffInput").value);
+    show("#diffOut",[`A: ${d.a.kind} score ${d.a.score} grade ${d.a.grade}`,
+      `B: ${d.b.kind} score ${d.b.score} grade ${d.b.grade}`,
+      `Score delta (B - A): ${d.scoreDelta>0?"+":""}${d.scoreDelta}`,"",...d.summary].join("\n"));
+  }catch(err){ show("#diffOut","Error: "+err.message); }
+};
+
+const HISTORY_KEY="jose-lab-history-v1", HISTORY_ON="jose-lab-history-enabled";
+function loadHistory(){ try{return sanitizeHistory(JSON.parse(localStorage.getItem(HISTORY_KEY)||"[]"));}catch{return[];} }
+function renderHistory(){
+  const list=loadHistory(), box=$("#historyList");
+  if(!list.length){box.innerHTML='<p class="muted">History is empty.</p>';return;}
+  box.innerHTML="";
+  for(const entry of list){
+    const b=document.createElement("button"); b.type="button"; b.className="history-item";
+    b.innerHTML=`<span>${esc(entry.kind)} ${esc(entry.alg||"")} score ${esc(entry.score??"-")} grade ${esc(entry.grade||"-")}<br><span class="muted">${esc(entry.at)} ${esc(entry.preview)}</span></span><span>Restore</span>`;
+    b.setAttribute("aria-label",`Restore ${entry.kind} analyzed at ${entry.at}`);
+    b.onclick=()=>{input.value=entry.input;run();input.focus();};
+    box.append(b);
+  }
+}
+function saveHistory(){
+  if(!$("#historyEnabled").checked||!input.value.trim())return;
+  if(!last)run();
+  try{localStorage.setItem(HISTORY_KEY,JSON.stringify(addHistoryEntry(loadHistory(),createHistoryEntry(input.value,last))));}catch{}
+  renderHistory();
+}
+(function initHistory(){
+  let on=false; try{on=localStorage.getItem(HISTORY_ON)==="1";}catch{}
+  $("#historyEnabled").checked=on; renderHistory();
+})();
+$("#historyEnabled").onchange=e=>{
+  try{localStorage.setItem(HISTORY_ON,e.target.checked?"1":"0");}catch{}
+  if(e.target.checked)saveHistory();
+};
+$("#historyClear").onclick=()=>{try{localStorage.removeItem(HISTORY_KEY);}catch{} renderHistory();};
+document.querySelector("#analyze").addEventListener("click",saveHistory);
+document.querySelector("#samples").addEventListener("click",()=>setTimeout(saveHistory,0));
+document.querySelector("#attacks").addEventListener("click",()=>setTimeout(saveHistory,0));
+
+const COMMANDS=[
+ {title:"Analyze main input",hint:"Ctrl Enter",run:()=>{run();saveHistory();}},
+ {title:"Copy report",hint:"findings",run:()=>document.querySelector("#copy").click()},
+ {title:"Print or PDF report",hint:"export",run:()=>document.querySelector("#print").click()},
+ {title:"Check weak HS secret",hint:"common secrets",run:()=>document.querySelector("#weak").click()},
+ {title:"Clear input",hint:"reset",run:()=>document.querySelector("#clear").click()},
+ {title:"Toggle light and dark theme",hint:"Alt T",run:()=>themeBtn.click()},
+ {title:"Fetch live JWKS",hint:"issuer URL CORS",run:()=>$("#jwksUrl").focus()},
+ {title:"Compare token diff",hint:"second token",run:()=>$("#diffInput").focus()},
+ {title:"Clear local history",hint:"privacy",run:()=>$("#historyClear").click()},
+ {title:"Load duplicate keys sample",hint:"sample",run:()=>{input.value=samples["Duplicate keys"];run();saveHistory();}},
+ {title:"Load alg none sample",hint:"sample",run:()=>{input.value=samples["alg none"];run();saveHistory();}},
+ {title:"Focus main input",hint:"paste token",run:()=>input.focus()},
+];
+const palette=$("#palette"), paletteInput=$("#paletteInput"), paletteList=$("#paletteList");
+let paletteItems=[], paletteIndex=0;
+function renderPalette(){
+  paletteItems=filterCommands(COMMANDS,paletteInput.value);
+  paletteIndex=Math.min(paletteIndex,Math.max(0,paletteItems.length-1));
+  paletteList.innerHTML="";
+  paletteItems.forEach((cmd,i)=>{
+    const b=document.createElement("button"); b.type="button"; b.setAttribute("role","option");
+    b.setAttribute("aria-selected",String(i===paletteIndex));
+    b.innerHTML=`<span>${esc(cmd.title)}</span><span class="muted">${esc(cmd.hint||"")}</span>`;
+    b.onclick=()=>{palette.close();cmd.run();};
+    paletteList.append(b);
+  });
+  if(!paletteItems.length)paletteList.innerHTML='<p class="muted">No matching command.</p>';
+}
+function openPalette(){paletteInput.value="";paletteIndex=0;renderPalette();palette.showModal();paletteInput.focus();}
+$("#paletteBtn").onclick=openPalette;
+$("#paletteClose").onclick=()=>palette.close();
+paletteInput.addEventListener("input",()=>{paletteIndex=0;renderPalette();});
+paletteInput.addEventListener("keydown",e=>{
+  if(e.key==="ArrowDown"){e.preventDefault();paletteIndex=Math.min(paletteIndex+1,paletteItems.length-1);renderPalette();}
+  else if(e.key==="ArrowUp"){e.preventDefault();paletteIndex=Math.max(paletteIndex-1,0);renderPalette();}
+  else if(e.key==="Enter"&&paletteItems[paletteIndex]){e.preventDefault();const cmd=paletteItems[paletteIndex];palette.close();cmd.run();}
+});
+document.addEventListener("keydown",e=>{
+  const mod=e.ctrlKey||e.metaKey;
+  if(mod&&e.key.toLowerCase()==="k"){e.preventDefault();openPalette();}
+  else if(mod&&e.key==="Enter"){e.preventDefault();run();saveHistory();}
+  else if(e.altKey&&e.key.toLowerCase()==="t"){e.preventDefault();themeBtn.click();}
+});
 </script></body></html>

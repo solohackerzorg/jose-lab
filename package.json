@@ -1,6 +1,6 @@
 {
   "name": "jose-lab",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Client side JWT, JWE and JWK security playground with CLI and GitHub Action",
   "type": "module",
   "bin": {
