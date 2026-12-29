@@ -1,0 +1,28 @@
+{
+  "name": "jose-lab",
+  "displayName": "JOSE Lab: JWT, JWE and JWK Auditor",
+  "description": "Decode and audit JWT, JWE and JWK material locally in VS Code. Duplicate keys, crit, NumericDate, PBES2 and AES-GCM checks.",
+  "version": "2.0.0",
+  "publisher": "solohackerzorg",
+  "license": "MIT",
+  "icon": "icon.png",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other", "Debuggers"],
+  "keywords": ["jwt", "jwe", "jwk", "jose", "security", "token"],
+  "repository": { "type": "git", "url": "https://github.com/solohackerzorg/jose-lab.git" },
+  "homepage": "https://solohackerzorg.github.io/jose-lab/",
+  "activationEvents": [],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "joseLab.analyzeSelection", "title": "JOSE Lab: Analyze Selected Token" },
+      { "command": "joseLab.analyzeClipboard", "title": "JOSE Lab: Analyze Token from Clipboard" },
+      { "command": "joseLab.openPlayground", "title": "JOSE Lab: Open Web Playground" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "joseLab.analyzeSelection", "when": "editorHasSelection", "group": "navigation" }
+      ]
+    }
+  }
+}

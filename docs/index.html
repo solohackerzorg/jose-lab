@@ -2,7 +2,11 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JOSE Lab: JWT, JWE and JWK security playground</title>
 <meta name="description" content="Decode and audit JWT, JWE and JWK material locally in your browser. Duplicate keys, crit, NumericDate, PBES2 and AES-GCM checks. Nothing leaves your device.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307101f'/%3E%3Cpath d='M18 20h28M18 32h18M18 44h24' stroke='%232ee6a8' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<meta property="og:title" content="JOSE Lab: JWT, JWE and JWK security playground">
+<meta property="og:description" content="Audit tokens locally. Sign, verify, build, generate keys, attack library. Nothing leaves your browser.">
+<meta property="og:image" content="https://solohackerzorg.github.io/jose-lab/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:#050b16;color:#e8f2ff;background-image:linear-gradient(#0b1b33 1px,transparent 1px),linear-gradient(90deg,#0b1b33 1px,transparent 1px);background-size:44px 44px}
 .wrap{max-width:1180px;margin:auto;padding:28px 20px 60px}
@@ -14,7 +18,7 @@ h1{margin:0;font-size:34px;letter-spacing:-.5px}h1 span{color:#2ee6a8}.sub{color
 .grid{display:grid;grid-template-columns:1.05fr .95fr;gap:18px}@media(max-width:860px){.grid{grid-template-columns:1fr}.hero h2{font-size:34px}}
 .card{background:linear-gradient(180deg,#0a1628,#07101f);border:1px solid #17345c;border-radius:18px;padding:18px;box-shadow:0 18px 50px #0008}
 .card h3{margin:0 0 12px;font-size:15px;text-transform:uppercase;letter-spacing:.12em;color:#8fb7e8}
-textarea{width:100%;min-height:210px;resize:vertical;background:#040a14;color:#c9ffe9;border:1px solid #17345c;border-radius:12px;padding:14px;font-family:ui-monospace,SFMono-Regular,monospace;font-size:13px;line-height:1.55}
+textarea,input,select{width:100%;background:#040a14;color:#c9ffe9;border:1px solid #17345c;border-radius:12px;padding:12px;font-family:ui-monospace,monospace;font-size:13px}textarea{min-height:210px;resize:vertical;background:#040a14;color:#c9ffe9;border:1px solid #17345c;border-radius:12px;padding:14px;font-family:ui-monospace,SFMono-Regular,monospace;font-size:13px;line-height:1.55}
 textarea:focus{outline:2px solid #2ee6a8}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 button{cursor:pointer;border:1px solid #24507f;background:#0d2140;color:#e8f2ff;padding:9px 13px;border-radius:10px;font-weight:650}
@@ -28,7 +32,7 @@ pre{background:#040a14;border:1px solid #132c4f;border-radius:12px;padding:14px;
 footer{margin-top:26px;color:#7f96b3;font-size:13px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 a{color:#2ee6a8}
 </style></head><body><div class="wrap">
-<header><div class="logo"><div class="mark">{ }</div><div><h1>JOSE <span>Lab</span></h1><div class="sub">JWT, JWE and JWK security playground</div></div></div><div class="pill">100% client side. Tokens never leave this browser.</div></header>
+<header><div class="logo"><img src="favicon.svg" alt="JOSE Lab logo" width="52" height="52"><div><h1>JOSE <span>Lab</span></h1><div class="sub">JWT, JWE and JWK security playground</div></div></div><div class="pill">100% client side. Tokens never leave this browser.</div></header>
 <section class="hero"><h2>Decode the token.<br>Audit the mistakes parsers miss.</h2><p>Duplicate JSON keys, crit abuse, NaN dates, alg none, key confusion, weak PBES2 parameters and wrong AES-GCM IV or tag lengths, checked locally with plain explanations.</p></section>
 <div class="grid">
 <section class="card"><h3>Input</h3>
@@ -40,10 +44,35 @@ a{color:#2ee6a8}
 <section class="card"><h3>Findings</h3><div class="score" id="score">Paste a token or load a sample.</div><div id="findings"></div>
 <h3 style="margin-top:20px">Decoded</h3><pre id="decoded">Nothing decoded yet.</pre></section>
 </div>
+
+<section class="grid" style="margin-top:18px">
+<div class="card"><h3>Sign / Verify / Build</h3>
+<label class="muted">Secret (HS) or public key PEM/JWK (RS/ES verify)</label>
+<textarea id="key" style="min-height:80px" placeholder="shared secret, or -----BEGIN PUBLIC KEY-----, or JWK JSON"></textarea>
+<div class="row"><select id="alg" style="width:auto"><option>HS256</option><option>HS384</option><option>HS512</option></select>
+<button id="sign">Sign payload below</button><button id="verify">Verify input token</button></div>
+<label class="muted">Builder claims JSON</label>
+<textarea id="claims" style="min-height:90px">{"sub":"123","iss":"https://issuer.example","aud":"api","exp":4102444800}</textarea>
+<div class="row"><button id="build">Build token</button></div><pre id="signOut">Ready.</pre></div>
+<div class="card"><h3>Keys: generate, convert, thumbprint</h3>
+<div class="row"><select id="keyKind" style="width:auto"><option>EC</option><option>RSA</option><option>oct</option></select>
+<button id="gen">Generate JWK</button><button id="thumb">Thumbprint of key box</button></div>
+<textarea id="keyBox" style="min-height:150px" placeholder="JWK JSON or PEM here"></textarea>
+<div class="row"><button id="pem2jwk">PEM to JWK</button><button id="jwk2pem">JWK to PEM</button></div>
+<pre id="keyOut">Private keys stay in this tab. Never paste production keys into any website, including this one.</pre></div>
+<div class="card"><h3>Claim policy</h3>
+<textarea id="policy" style="min-height:90px">{"required":["iss","aud","sub","exp"],"iss":"https://issuer.example","aud":"api","maxLifetimeSeconds":86400}</textarea>
+<div class="row"><button id="policyBtn">Check input token against policy</button></div><pre id="policyOut">Ready.</pre></div>
+<div class="card"><h3>Attack library + share findings</h3>
+<div class="row samples" id="attacks"></div>
+<p class="muted" id="attackLesson">Load an attack token and read why it works and how to defend.</p>
+<div class="row"><button id="share">Copy shareable findings link</button></div>
+<pre id="shareOut">Share link carries findings only, never the token.</pre></div>
+</section>
 <footer><span>Built by Muhammad Naseer, collaborator on latchset/jwcrypto.</span><span><a href="https://github.com/solohackerzorg/jose-lab">GitHub</a> · <a href="https://github.com/solohackerzorg">solohackerzorg</a></span></footer>
 </div>
 <script type="module">
-import { analyze, reportText } from "./core.js";
+import { analyze, reportText, signHS, verifyHS, verifyAsymmetric, buildToken, generateJWK, pemToJwk, jwkToPem, jwkThumbprint, checkClaimPolicy, ATTACK_LIBRARY, encodeShareableFindings, decodeShareableFindings } from "./core.js";
 const samples = {
  "Clean JWT":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImtleS0xIn0.eyJzdWIiOiIxMjMiLCJuYW1lIjoiRGVtbyIsImlhdCI6MTczNTY4OTYwMCwiZXhwIjo0MTAyNDQ0ODAwfQ.ZGVtby1zaWduYXR1cmUtbm90LXJlYWw",
  "alg none":"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiIsImV4cCI6NDEwMjQ0NDgwMH0.",
@@ -70,4 +99,19 @@ input.addEventListener("input",run);
 document.querySelector("#clear").onclick=()=>{input.value="";run();};
 document.querySelector("#copy").onclick=async e=>{ if(!last) run(); if(last){await navigator.clipboard.writeText(reportText(last)); e.target.textContent="Copied"; setTimeout(()=>e.target.textContent="Copy report",1200);} };
 input.value=samples["Duplicate keys"]; run();
+
+const $=id=>document.querySelector(id);
+const show=(id,v)=>{$(id).textContent=typeof v==="string"?v:JSON.stringify(v,null,2);};
+$("#sign").onclick=async()=>{try{const t=await signHS({alg:$("#alg").value,typ:"JWT"},JSON.parse($("#claims").value),$("#key").value);input.value=t;run();show("#signOut",t);}catch(e){show("#signOut","Error: "+e.message);}};
+$("#build").onclick=async()=>{try{const t=await buildToken({payload:JSON.parse($("#claims").value),secret:$("#key").value||null,header:{alg:$("#alg").value}});input.value=t;run();show("#signOut",t);}catch(e){show("#signOut","Error: "+e.message);}};
+$("#verify").onclick=async()=>{try{const k=$("#key").value.trim();const r=(k.includes("BEGIN")||k.startsWith("{"))?await verifyAsymmetric(input.value,k):await verifyHS(input.value,k);show("#signOut",r);}catch(e){show("#signOut","Error: "+e.message);}};
+$("#gen").onclick=async()=>{try{const r=await generateJWK($("#keyKind").value);$("#keyBox").value=JSON.stringify(r.publicJwk||r.privateJwk,null,2);show("#keyOut",r);}catch(e){show("#keyOut","Error: "+e.message);}};
+$("#thumb").onclick=async()=>{try{show("#keyOut",{thumbprint:await jwkThumbprint(JSON.parse($("#keyBox").value))});}catch(e){show("#keyOut","Error: "+e.message);}};
+$("#pem2jwk").onclick=async()=>{try{const j=await pemToJwk($("#keyBox").value);$("#keyBox").value=JSON.stringify(j,null,2);show("#keyOut",j);}catch(e){show("#keyOut","Error: "+e.message);}};
+$("#jwk2pem").onclick=async()=>{try{show("#keyOut",await jwkToPem(JSON.parse($("#keyBox").value)));}catch(e){show("#keyOut","Error: "+e.message);}};
+$("#policyBtn").onclick=()=>{try{if(!last)run();show("#policyOut",checkClaimPolicy(last.payload||{},JSON.parse($("#policy").value)));}catch(e){show("#policyOut","Error: "+e.message);}};
+for(const a of ATTACK_LIBRARY){const b=document.createElement("button");b.textContent=a.name;b.onclick=()=>{input.value=a.token;$("#attackLesson").textContent=a.lesson;run();};$("#attacks").append(b);}
+$("#share").onclick=async()=>{if(!last)run();const link=location.origin+location.pathname+"#findings="+encodeShareableFindings(last);await navigator.clipboard.writeText(link);show("#shareOut",link);};
+if(location.hash.startsWith("#findings=")){try{const shared=decodeShareableFindings(location.hash.slice(10));score.textContent="Shared findings ("+shared.kind+")";findings.innerHTML=shared.findings.map(x=>`<div class="finding ${x.level}"><span class="tag">${x.level}</span><span>${esc(x.message)}</span></div>`).join("");decoded.textContent=shared.note;}catch{}}
+
 </script></body></html>

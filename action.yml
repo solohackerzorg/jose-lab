@@ -1,0 +1,35 @@
+name: JOSE Lab token audit
+description: Audit a JWT, JWE or JWK for duplicate keys, crit abuse, weak PBES2 and AES-GCM mistakes. Fails CI on serious findings.
+author: Muhammad Naseer
+branding:
+  icon: shield
+  color: green
+inputs:
+  token:
+    description: Token or JWK JSON to audit. Pass via secrets, never hardcode production tokens.
+    required: true
+  fail-on:
+    description: Minimum severity that fails the job (critical, high, medium, low)
+    required: false
+    default: high
+  policy:
+    description: Optional path to a claim policy JSON file
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+    - shell: bash
+      env:
+        JOSE_TOKEN: ${{ inputs.token }}
+        JOSE_FAIL_ON: ${{ inputs.fail-on }}
+        JOSE_POLICY: ${{ inputs.policy }}
+      run: |
+        if [ -n "$JOSE_POLICY" ]; then
+          node "$GITHUB_ACTION_PATH/cli/jose-lab.mjs" "$JOSE_TOKEN" --fail-on "$JOSE_FAIL_ON" --policy "$JOSE_POLICY"
+        else
+          node "$GITHUB_ACTION_PATH/cli/jose-lab.mjs" "$JOSE_TOKEN" --fail-on "$JOSE_FAIL_ON"
+        fi

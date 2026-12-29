@@ -101,6 +101,7 @@ export function analyzeJWT(token, nowSeconds = Math.floor(Date.now() / 1000)) {
   }
   if (header && typeof header === "object") {
     checkHeaderCommon(header, findings, "JWT");
+    findings.push(...analyzeX5c(header));
     if (!header.alg) findings.push(f("critical","Missing alg in header."));
     else if (header.alg === "none") findings.push(f("critical",'alg is "none". Unsigned tokens must be rejected unless the application explicitly expects them, which it almost never should.'));
     else if (!JWS_ALGS.includes(header.alg)) findings.push(f("high",`Unknown alg "${header.alg}". Reject algorithms outside an explicit allowlist.`));
@@ -122,6 +123,7 @@ export function analyzeJWT(token, nowSeconds = Math.floor(Date.now() / 1000)) {
       findings.push(f("medium","Token lifetime is longer than 30 days. Long lived bearer tokens raise the cost of a leak."));
     if (!payload.iss) findings.push(f("low","No iss claim. Validate the issuer against an allowlist when present."));
     if (!payload.aud) findings.push(f("low","No aud claim. Validate the audience so tokens minted for another service are rejected here."));
+    findings.push(...detectNestedJWT(header,payload));
   }
   if (!findings.length) findings.push(f("ok","No structural issues found. Signature verification still has to happen server side with a pinned key and algorithm allowlist."));
   return { kind: "JWT", header, payload, signatureBytes: safeLen(parts[2]), findings };
@@ -202,3 +204,132 @@ export function reportText(result) {
   lines.push("Analyzed locally in the browser. No token was sent anywhere.");
   return lines.join("\n");
 }
+
+// ---------- v2: sign, verify, build, keys, policy, attacks, sharing ----------
+export function bytesToB64url(bytes){let bin="";for(const b of bytes)bin+=String.fromCharCode(b);const s=typeof btoa==="function"?btoa(bin):Buffer.from(bytes).toString("base64");return s.replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+export function textToB64url(t){return bytesToB64url(new TextEncoder().encode(t));}
+const HASH={HS256:"SHA-256",HS384:"SHA-384",HS512:"SHA-512",RS256:"SHA-256",RS384:"SHA-384",RS512:"SHA-512",PS256:"SHA-256",PS384:"SHA-384",PS512:"SHA-512",ES256:"SHA-256",ES384:"SHA-384",ES512:"SHA-512"};
+const subtle=()=>globalThis.crypto.subtle;
+async function hmacKey(secret,alg){return subtle().importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:HASH[alg]},false,["sign","verify"]);}
+export async function signHS(header,payload,secret){
+  const alg=header.alg||"HS256"; if(!HASH[alg]||!alg.startsWith("HS")) throw new Error("signHS supports HS256, HS384, HS512");
+  const input=textToB64url(JSON.stringify(header))+"."+textToB64url(JSON.stringify(payload));
+  const sig=await subtle().sign("HMAC",await hmacKey(secret,alg),new TextEncoder().encode(input));
+  return input+"."+bytesToB64url(new Uint8Array(sig));
+}
+export async function buildToken({header={},payload={},secret=null}={}){
+  const h={typ:"JWT",...header}; if(secret) return signHS({alg:"HS256",...h},payload,secret);
+  return textToB64url(JSON.stringify({alg:"none",...h}))+"."+textToB64url(JSON.stringify(payload))+".";
+}
+export async function verifyHS(token,secret){
+  const p=String(token).trim().split("."); if(p.length!==3) throw new Error("Expected 3 parts");
+  const header=JSON.parse(b64urlToText(p[0])); const alg=header.alg;
+  if(!alg?.startsWith("HS")) return {valid:false,alg,reason:"Token alg is not HMAC. Refusing key confusion."};
+  const ok=await subtle().verify("HMAC",await hmacKey(secret,alg),b64urlToBytes(p[2]),new TextEncoder().encode(p[0]+"."+p[1]));
+  return {valid:ok,alg};
+}
+function pemToDer(pem){const b=pem.replace(/-----[^-]+-----/g,"").replace(/\s+/g,"");const bin=typeof atob==="function"?atob(b):Buffer.from(b,"base64").toString("binary");return Uint8Array.from(bin,c=>c.charCodeAt(0));}
+function derToPem(der,label){const b=typeof btoa==="function"?btoa(String.fromCharCode(...new Uint8Array(der))):Buffer.from(der).toString("base64");return `-----BEGIN ${label}-----\n${b.match(/.{1,64}/g).join("\n")}\n-----END ${label}-----\n`;}
+function algParams(alg){
+  if(alg.startsWith("RS"))return{name:"RSASSA-PKCS1-v1_5",hash:HASH[alg]};
+  if(alg.startsWith("PS"))return{name:"RSA-PSS",hash:HASH[alg],saltLength:parseInt(alg.slice(2))/8};
+  if(alg.startsWith("ES"))return{name:"ECDSA",hash:HASH[alg],namedCurve:{"ES256":"P-256","ES384":"P-384","ES512":"P-521"}[alg]};
+  throw new Error("Unsupported alg "+alg);
+}
+export async function importVerifyKey(keyInput,alg){
+  const params=algParams(alg); const importParams=params.name==="ECDSA"?{name:"ECDSA",namedCurve:params.namedCurve}:{name:params.name,hash:params.hash};
+  if(typeof keyInput==="string"&&keyInput.includes("BEGIN")) return subtle().importKey("spki",pemToDer(keyInput),importParams,false,["verify"]);
+  const jwk=typeof keyInput==="string"?JSON.parse(keyInput):keyInput;
+  return subtle().importKey("jwk",jwk,importParams,false,["verify"]);
+}
+export async function verifyAsymmetric(token,keyInput){
+  const p=String(token).trim().split("."); if(p.length!==3) throw new Error("Expected 3 parts");
+  const header=JSON.parse(b64urlToText(p[0])); const alg=header.alg;
+  if(!/^(RS|PS|ES)(256|384|512)$/.test(alg||"")) return {valid:false,alg,reason:"Only RS, PS and ES algs are accepted here."};
+  const key=await importVerifyKey(keyInput,alg);
+  const ok=await subtle().verify(algParams(alg),key,b64urlToBytes(p[2]),new TextEncoder().encode(p[0]+"."+p[1]));
+  return {valid:ok,alg};
+}
+export async function generateJWK(kind="EC"){
+  if(kind==="oct"){const k=crypto.getRandomValues(new Uint8Array(32));return{publicJwk:null,privateJwk:{kty:"oct",k:bytesToB64url(k),alg:"HS256",use:"sig"}};}
+  const params=kind==="RSA"?{name:"RSASSA-PKCS1-v1_5",modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"}:{name:"ECDSA",namedCurve:"P-256"};
+  const pair=await subtle().generateKey(params,true,["sign","verify"]);
+  const pub=await subtle().exportKey("jwk",pair.publicKey); const priv=await subtle().exportKey("jwk",pair.privateKey);
+  pub.use="sig"; priv.use="sig"; if(kind==="RSA"){pub.alg="RS256";priv.alg="RS256";}else{pub.alg="ES256";priv.alg="ES256";}
+  return{publicJwk:pub,privateJwk:priv};
+}
+export async function pemToJwk(pem,alg="ES256"){
+  const isPrivate=pem.includes("PRIVATE KEY"); const params=algParams(alg);
+  const importParams=params.name==="ECDSA"?{name:"ECDSA",namedCurve:params.namedCurve}:{name:params.name,hash:params.hash};
+  const key=await subtle().importKey(isPrivate?"pkcs8":"spki",pemToDer(pem),importParams,true,isPrivate?["sign"]:["verify"]);
+  return subtle().exportKey("jwk",key);
+}
+export async function jwkToPem(jwk,alg){
+  const a=alg||jwk.alg||(jwk.kty==="RSA"?"RS256":"ES256"); const params=algParams(a);
+  const importParams=params.name==="ECDSA"?{name:"ECDSA",namedCurve:params.namedCurve}:{name:params.name,hash:params.hash};
+  const isPrivate=!!(jwk.d||jwk.p);
+  const key=await subtle().importKey("jwk",jwk,importParams,true,isPrivate?["sign"]:["verify"]);
+  const der=await subtle().exportKey(isPrivate?"pkcs8":"spki",key);
+  return derToPem(der,isPrivate?"PRIVATE KEY":"PUBLIC KEY");
+}
+export async function jwkThumbprint(jwk){
+  const req={RSA:["e","kty","n"],EC:["crv","kty","x","y"],OKP:["crv","kty","x"],oct:["k","kty"]}[jwk.kty];
+  if(!req) throw new Error("Unsupported kty "+jwk.kty);
+  const ordered={}; for(const k of [...req].sort()) ordered[k]=jwk[k];
+  const digest=await subtle().digest("SHA-256",new TextEncoder().encode(JSON.stringify(ordered)));
+  return bytesToB64url(new Uint8Array(digest));
+}
+export function checkClaimPolicy(payload,policy={}){
+  const findings=[]; const required=policy.required||["iss","aud","sub","exp"];
+  for(const c of required) if(payload?.[c]===undefined) findings.push(f("high",`Policy requires claim "${c}" but it is missing.`));
+  if(policy.iss&&payload?.iss!==policy.iss) findings.push(f("critical",`iss "${payload?.iss}" does not match policy issuer "${policy.iss}".`));
+  if(policy.aud){const auds=Array.isArray(payload?.aud)?payload.aud:[payload?.aud]; if(!auds.includes(policy.aud)) findings.push(f("critical",`aud does not include policy audience "${policy.aud}".`));}
+  if(policy.maxLifetimeSeconds&&typeof payload?.exp==="number"&&typeof payload?.iat==="number"&&payload.exp-payload.iat>policy.maxLifetimeSeconds) findings.push(f("high","Token lifetime exceeds policy maximum."));
+  if(policy.algAllowlist&&policy.alg&&!policy.algAllowlist.includes(policy.alg)) findings.push(f("critical",`alg "${policy.alg}" is outside the policy allowlist.`));
+  if(!findings.length) findings.push(f("ok","Claims satisfy the supplied policy."));
+  return findings;
+}
+// Minimal DER walk to read X.509 validity dates from x5c leaf.
+function derRead(buf,off){const tag=buf[off++];let len=buf[off++];if(len&0x80){const n=len&0x7f;len=0;for(let i=0;i<n;i++)len=(len<<8)|buf[off++];}return{tag,start:off,end:off+len,next:off+len};}
+function derTime(buf,node){const s=new TextDecoder().decode(buf.slice(node.start,node.end));
+  if(node.tag===0x17){const y=parseInt(s.slice(0,2));return new Date(Date.UTC(y<50?2000+y:1900+y,+s.slice(2,4)-1,+s.slice(4,6),+s.slice(6,8),+s.slice(8,10),+s.slice(10,12)||0));}
+  return new Date(Date.UTC(+s.slice(0,4),+s.slice(4,6)-1,+s.slice(6,8),+s.slice(8,10),+s.slice(10,12),+s.slice(12,14)||0));}
+export function x5cValidity(certB64){
+  const bin=typeof atob==="function"?atob(certB64.replace(/\s+/g,"")):Buffer.from(certB64,"base64").toString("binary");
+  const buf=Uint8Array.from(bin,c=>c.charCodeAt(0));
+  const cert=derRead(buf,0); const tbs=derRead(buf,cert.start); let off=tbs.start;
+  let node=derRead(buf,off); if(node.tag===0xa0){off=node.next;node=derRead(buf,off);} // version, then serial
+  off=node.next; node=derRead(buf,off); off=node.next; // signature alg
+  node=derRead(buf,off); off=node.next; // issuer
+  const validity=derRead(buf,off); const nb=derRead(buf,validity.start); const na=derRead(buf,nb.next);
+  return{notBefore:derTime(buf,nb),notAfter:derTime(buf,na)};
+}
+export function analyzeX5c(header,now=new Date()){
+  const findings=[]; if(!Array.isArray(header?.x5c)||!header.x5c.length) return findings;
+  try{const v=x5cValidity(header.x5c[0]);
+    if(now>v.notAfter) findings.push(f("critical",`x5c leaf certificate expired at ${v.notAfter.toISOString()}.`));
+    else if(now<v.notBefore) findings.push(f("high",`x5c leaf certificate is not valid before ${v.notBefore.toISOString()}.`));
+    else findings.push(f("low",`x5c leaf certificate valid ${v.notBefore.toISOString()} to ${v.notAfter.toISOString()}. Chain trust still has to be validated to a pinned root.`));
+  }catch(e){findings.push(f("high","x5c leaf certificate could not be parsed as X.509 DER."));}
+  return findings;
+}
+export function detectNestedJWT(header,payload){
+  const findings=[];
+  if(String(header?.cty||"").toUpperCase()==="JWT") findings.push(f("medium","cty is JWT: this is a nested JWT. Verify and audit the inner token separately, never trust outer claims for inner content."));
+  for(const [k,v] of Object.entries(payload||{})) if(typeof v==="string"&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(v)){try{const h=JSON.parse(b64urlToText(v.split(".")[0]));if(h.alg)findings.push(f("medium",`Claim "${k}" contains a nested JWT (alg ${h.alg}). Audit it separately.`));}catch{}}
+  return findings;
+}
+export const ATTACK_LIBRARY=[
+ {name:"alg none",lesson:"Unsigned token accepted when the verifier trusts the header alg.",token:textToB64url('{"alg":"none","typ":"JWT"}')+"."+textToB64url('{"sub":"admin","exp":4102444800}')+"."},
+ {name:"Duplicate keys",lesson:"Two parsers pick different alg/sub values from the same token.",token:textToB64url('{"alg":"HS256","alg":"none","typ":"JWT"}')+"."+textToB64url('{"sub":"user","sub":"admin","exp":4102444800}')+".eA"},
+ {name:"kid path traversal",lesson:"kid used as a file path lets an attacker point at a known or empty key file.",token:textToB64url('{"alg":"HS256","typ":"JWT","kid":"../../../../dev/null"}')+"."+textToB64url('{"sub":"admin","exp":4102444800}')+".eA"},
+ {name:"kid SQL injection",lesson:"kid concatenated into a query can return an attacker chosen key row.",token:textToB64url(JSON.stringify({alg:"HS256",typ:"JWT",kid:"x' UNION SELECT 'secret'--"}))+"."+textToB64url('{"sub":"admin","exp":4102444800}')+".eA"},
+ {name:"crit bypass",lesson:"Unknown critical extension ignored by a lazy verifier.",token:textToB64url('{"alg":"HS256","typ":"JWT","crit":["exp"],"exp":1}')+"."+textToB64url('{"sub":"admin","exp":4102444800}')+".eA"},
+ {name:"Embedded jwk",lesson:"Attacker supplies their own key in the header and signs with the matching private key.",token:textToB64url('{"alg":"HS256","typ":"JWT","jwk":{"kty":"oct","k":"c2VjcmV0"}}')+"."+textToB64url('{"sub":"admin","exp":4102444800}')+".eA"},
+ {name:"Key confusion setup",lesson:"RS256 token re-signed as HS256 using the RSA public key text as HMAC secret. Defense: bind keys to one alg family.",token:textToB64url('{"alg":"HS256","typ":"JWT","kid":"rsa-public-key"}')+"."+textToB64url('{"sub":"admin","exp":4102444800}')+".eA"},
+];
+export function encodeShareableFindings(result){
+  const safe={kind:result.kind,error:result.error||null,findings:(result.findings||[]).map(x=>({level:x.level,message:x.message})),sharedAt:new Date().toISOString(),note:"Findings only. No token, claims or key material included."};
+  return textToB64url(JSON.stringify(safe));
+}
+export function decodeShareableFindings(encoded){return JSON.parse(b64urlToText(encoded));}
