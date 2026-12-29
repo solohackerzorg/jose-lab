@@ -60,3 +60,34 @@ const validity=x5cValidity(x5c);
 ok(validity.notAfter>validity.notBefore,"x5c validity parse");
 ok(analyzeX5c({x5c:[x5c]},new Date("2100-01-01")).some(x=>x.message.includes("expired")),"x5c expired finding");
 console.log(`v2 ok, total ${n} tests passed`);
+
+// Cycle 2 hardening regressions
+{
+  const { textToB64url } = await import("../docs/core.js");
+  const tok = (h, p) => textToB64url(JSON.stringify(h)) + "." + textToB64url(JSON.stringify(p)) + ".eA";
+  // Shared-findings link must not carry attacker-controlled level into innerHTML
+  const evil = decodeShareableFindings(textToB64url(JSON.stringify({kind:"JWT",findings:[{level:'x"><img src=x onerror=alert(1)>',message:"hi"}]})));
+  ok(evil.findings[0].level === "low", "shared level sanitized");
+  ok(Array.isArray(decodeShareableFindings(textToB64url('{"kind":"x","findings":"nope"}')).findings), "shared findings coerced to array");
+  // Huge NumericDate must not crash date formatting
+  ok(has(analyzeJWT(tok({alg:"HS256"},{exp:-1e20})), "outside the representable date range"), "huge exp no crash");
+  ok(has(analyzeJWT(tok({alg:"HS256"},{exp:4102444800,nbf:1e20})), "outside the representable date range"), "huge nbf no crash");
+  // NaN/Infinity words inside string claims are not raw JSON tokens
+  ok(!has(analyzeJWT(tok({alg:"HS256"},{sub:"x NaN Infinity y",exp:4102444800,iss:"i",aud:"a"})), "contains NaN"), "string NaN not flagged");
+  ok(has(analyzeJWT(textToB64url('{"alg":"HS256"}') + "." + textToB64url('{"exp":NaN}') + ".eA"), "contains NaN"), "raw NaN flagged");
+  // Non-object header/payload must never report ok
+  const scalar = analyzeJWT(tok("x", 123));
+  ok(has(scalar, "header must be a JSON object") && has(scalar, "payload must be a JSON object"), "scalar header/payload rejected");
+  ok(!analyzeJWT(tok(null, null)).findings.some(x => x.level === "ok"), "null header/payload not ok");
+  // Unknown HMAC alg fails closed instead of throwing
+  ok((await verifyHS(tok({alg:"HS999"},{sub:1}), "s")).valid === false, "HS999 refused");
+  // Policy alg allowlist fails closed when token alg is not supplied, and checks it when supplied
+  ok(checkClaimPolicy({iss:"i",aud:"a",sub:"1",exp:1},{algAllowlist:["RS256"]}).some(x => x.level === "critical"), "policy alg fail closed");
+  ok(checkClaimPolicy({iss:"i",aud:"a",sub:"1",exp:1},{algAllowlist:["RS256"],alg:"HS256"}).some(x => x.message.includes("outside the policy allowlist")), "policy alg checked");
+  // Builder refuses an unsigned token labelled with a signing alg; thumbprint needs required members
+  let threw = false; try { await buildToken({payload:{sub:1},header:{alg:"HS256"}}); } catch { threw = true; }
+  ok(threw, "unsigned HS256 build refused");
+  threw = false; try { await jwkThumbprint({kty:"EC",crv:"P-256",y:"y"}); } catch { threw = true; }
+  ok(threw, "thumbprint missing member refused");
+}
+console.log(`cycle2 ok, total ${n} tests passed`);

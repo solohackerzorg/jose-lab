@@ -90,7 +90,7 @@ function run(){
   last=analyze(input.value);
   const counts={}; for(const x of last.findings) counts[x.level]=(counts[x.level]||0)+1;
   score.textContent = last.error ? last.error : `${last.kind}: ` + Object.entries(counts).map(([k,v])=>`${v} ${k}`).join(", ");
-  findings.innerHTML = last.findings.map(x=>`<div class="finding ${x.level}"><span class="tag">${x.level}</span><span>${esc(x.message)}</span></div>`).join("");
+  findings.innerHTML = last.findings.map(x=>`<div class="finding ${esc(x.level)}"><span class="tag">${esc(x.level)}</span><span>${esc(x.message)}</span></div>`).join("");
   const view={}; if(last.header)view.header=last.header; if(last.payload)view.payload=last.payload; if(last.sizes)view.partSizesOctets=last.sizes; if(last.keys)view.keys=last.keys; if(last.signatureBytes!==undefined)view.signatureBytes=last.signatureBytes;
   decoded.textContent=JSON.stringify(view,null,2);
 }
@@ -109,9 +109,9 @@ $("#gen").onclick=async()=>{try{const r=await generateJWK($("#keyKind").value);$
 $("#thumb").onclick=async()=>{try{show("#keyOut",{thumbprint:await jwkThumbprint(JSON.parse($("#keyBox").value))});}catch(e){show("#keyOut","Error: "+e.message);}};
 $("#pem2jwk").onclick=async()=>{try{const j=await pemToJwk($("#keyBox").value);$("#keyBox").value=JSON.stringify(j,null,2);show("#keyOut",j);}catch(e){show("#keyOut","Error: "+e.message);}};
 $("#jwk2pem").onclick=async()=>{try{show("#keyOut",await jwkToPem(JSON.parse($("#keyBox").value)));}catch(e){show("#keyOut","Error: "+e.message);}};
-$("#policyBtn").onclick=()=>{try{if(!last)run();show("#policyOut",checkClaimPolicy(last.payload||{},JSON.parse($("#policy").value)));}catch(e){show("#policyOut","Error: "+e.message);}};
+$("#policyBtn").onclick=()=>{try{if(!last)run();show("#policyOut",checkClaimPolicy(last.payload||{},{...JSON.parse($("#policy").value),alg:last.header?.alg}));}catch(e){show("#policyOut","Error: "+e.message);}};
 for(const a of ATTACK_LIBRARY){const b=document.createElement("button");b.textContent=a.name;b.onclick=()=>{input.value=a.token;$("#attackLesson").textContent=a.lesson;run();};$("#attacks").append(b);}
 $("#share").onclick=async()=>{if(!last)run();const link=location.origin+location.pathname+"#findings="+encodeShareableFindings(last);await navigator.clipboard.writeText(link);show("#shareOut",link);};
-if(location.hash.startsWith("#findings=")){try{const shared=decodeShareableFindings(location.hash.slice(10));score.textContent="Shared findings ("+shared.kind+")";findings.innerHTML=shared.findings.map(x=>`<div class="finding ${x.level}"><span class="tag">${x.level}</span><span>${esc(x.message)}</span></div>`).join("");decoded.textContent=shared.note;}catch{}}
+if(location.hash.startsWith("#findings=")){try{const shared=decodeShareableFindings(location.hash.slice(10));score.textContent="Shared findings ("+shared.kind+")";findings.innerHTML=shared.findings.map(x=>`<div class="finding ${esc(x.level)}"><span class="tag">${esc(x.level)}</span><span>${esc(x.message)}</span></div>`).join("");decoded.textContent=shared.note;}catch{}}
 
 </script></body></html>

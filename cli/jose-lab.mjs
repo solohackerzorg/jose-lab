@@ -20,7 +20,7 @@ if(!input){usage();process.exit(2);}
 const result=analyze(input);
 if(args.includes("--policy")){
   const policy=JSON.parse(readFileSync(args[args.indexOf("--policy")+1],"utf8"));
-  result.findings.push(...checkClaimPolicy(result.payload||{},policy));
+  result.findings.push(...checkClaimPolicy(result.payload||{},{...policy,alg:result.header?.alg}));
 }
 const rank={ok:0,low:1,medium:2,high:3,critical:4};
 const worst=Math.max(0,...result.findings.map(x=>rank[x.level]??0));

@@ -49,8 +49,15 @@ export function parseJSONStrict(text) {
   const duplicates = findDuplicateKeys(text);
   let value = null, error = null;
   try { value = JSON.parse(text); } catch (e) { error = e.message; }
-  // JSON.parse silently accepts nothing for NaN/Infinity, flag raw tokens too
-  const nonFinite = /(^|[^"\\])\b(NaN|Infinity|-Infinity)\b/.test(text);
+  // Flag raw NaN/Infinity tokens, but not those words inside JSON strings.
+  let stripped = "", inStr = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (c === "\\") i++; else if (c === '"') inStr = false; continue; }
+    if (c === '"') { inStr = true; continue; }
+    stripped += c;
+  }
+  const nonFinite = /\b(NaN|Infinity)\b/.test(stripped);
   return { value, error, duplicates, nonFinite };
 }
 
@@ -74,6 +81,8 @@ function checkCrit(header, findings) {
   }
 }
 function f(level, message) { return { level, message }; }
+function isPlainObject(v) { return v !== null && typeof v === "object" && !Array.isArray(v); }
+function isoDate(seconds) { const d = new Date(seconds * 1000); return Number.isNaN(d.getTime()) ? `${seconds} (out of representable date range)` : d.toISOString(); }
 function checkHeaderCommon(header, findings, kind) {
   if (header.typ !== undefined && typeof header.typ !== "string") findings.push(f("high","typ must be a string."));
   if (header.kid !== undefined) {
@@ -99,7 +108,9 @@ export function analyzeJWT(token, nowSeconds = Math.floor(Date.now() / 1000)) {
     for (const d of p.duplicates) findings.push(f("critical",`Duplicate JSON key "${d}" in ${label}. Parsers disagree on first versus last value, which enables smuggling between services.`));
     if (p.nonFinite) findings.push(f("critical",`${label} contains NaN or Infinity. These are not valid JSON numbers and NumericDate checks must reject them.`));
   }
-  if (header && typeof header === "object") {
+  if (!hp.error && !isPlainObject(header)) findings.push(f("critical","header must be a JSON object."));
+  if (!pp.error && !isPlainObject(payload)) findings.push(f("critical","payload must be a JSON object of claims."));
+  if (isPlainObject(header)) {
     checkHeaderCommon(header, findings, "JWT");
     findings.push(...analyzeX5c(header));
     if (!header.alg) findings.push(f("critical","Missing alg in header."));
@@ -110,13 +121,14 @@ export function analyzeJWT(token, nowSeconds = Math.floor(Date.now() / 1000)) {
     if (parts[2] !== "" && header.alg === "none") findings.push(f("high",'alg is "none" but a signature part is present. Reject this mismatch.'));
     if (header.typ && String(header.typ).toUpperCase() !== "JWT" && String(header.typ).toLowerCase() !== "at+jwt") findings.push(f("low",`typ is "${header.typ}", not JWT. Confirm the token type matches what this endpoint expects.`));
   }
-  if (payload && typeof payload === "object") {
+  if (isPlainObject(payload)) {
     for (const claim of ["exp","nbf","iat"]) {
       if (!(claim in payload)) { if (claim === "exp") findings.push(f("high","No exp claim. Tokens without expiry live forever if leaked.")); continue; }
       const v = payload[claim];
       if (typeof v !== "number" || !Number.isFinite(v)) findings.push(f("critical",`${claim} must be a finite NumericDate number, found ${JSON.stringify(v)}. NaN, Infinity and strings must be rejected.`));
-      else if (claim === "exp" && v <= nowSeconds) findings.push(f("high",`Token expired at ${new Date(v * 1000).toISOString()}.`));
-      else if (claim === "nbf" && v > nowSeconds) findings.push(f("medium",`Token is not valid before ${new Date(v * 1000).toISOString()}.`));
+      else if (Math.abs(v) > 253402300799) findings.push(f("high",`${claim} ${v} is outside the representable date range (year 9999). Reject implausible NumericDate values instead of formatting them.`));
+      else if (claim === "exp" && v <= nowSeconds) findings.push(f("high",`Token expired at ${isoDate(v)}.`));
+      else if (claim === "nbf" && v > nowSeconds) findings.push(f("medium",`Token is not valid before ${isoDate(v)}.`));
       else if (claim === "iat" && v > nowSeconds + 300) findings.push(f("medium","iat is in the future. Check clock skew handling."));
     }
     if (typeof payload.exp === "number" && typeof payload.iat === "number" && payload.exp - payload.iat > 86400 * 30)
@@ -138,7 +150,8 @@ export function analyzeJWE(token) {
   if (hp.error) findings.push(f("critical",`Header is not valid JSON: ${hp.error}`));
   for (const d of hp.duplicates) findings.push(f("critical",`Duplicate JSON key "${d}" in header.`));
   const sizes = { encryptedKey: safeLen(parts[1]), iv: safeLen(parts[2]), ciphertext: safeLen(parts[3]), tag: safeLen(parts[4]) };
-  if (header && typeof header === "object") {
+  if (!hp.error && !isPlainObject(header)) findings.push(f("critical","protected header must be a JSON object."));
+  if (isPlainObject(header)) {
     checkHeaderCommon(header, findings, "JWE");
     if (!JWE_ALGS.includes(header.alg)) findings.push(f("high",`Unknown or missing key management alg "${header.alg}". Use an explicit allowlist.`));
     if (header.alg === "RSA1_5") findings.push(f("critical","RSA1_5 is vulnerable to Bleichenbacher padding oracle attacks. Use RSA-OAEP instead."));
@@ -219,13 +232,15 @@ export async function signHS(header,payload,secret){
 }
 export async function buildToken({header={},payload={},secret=null}={}){
   const h={typ:"JWT",...header}; if(secret) return signHS({alg:"HS256",...h},payload,secret);
+  if(h.alg&&h.alg!=="none") throw new Error("A secret is required to build a signed "+h.alg+" token; refusing to emit an unsigned token labelled "+h.alg);
   return textToB64url(JSON.stringify({alg:"none",...h}))+"."+textToB64url(JSON.stringify(payload))+".";
 }
 export async function verifyHS(token,secret){
   const p=String(token).trim().split("."); if(p.length!==3) throw new Error("Expected 3 parts");
   const header=JSON.parse(b64urlToText(p[0])); const alg=header.alg;
-  if(!alg?.startsWith("HS")) return {valid:false,alg,reason:"Token alg is not HMAC. Refusing key confusion."};
-  const ok=await subtle().verify("HMAC",await hmacKey(secret,alg),b64urlToBytes(p[2]),new TextEncoder().encode(p[0]+"."+p[1]));
+  if(!["HS256","HS384","HS512"].includes(alg)) return {valid:false,alg,reason:"Token alg is not an accepted HMAC algorithm. Refusing key confusion and unknown algs."};
+  let sig; try{sig=b64urlToBytes(p[2]);}catch{return {valid:false,alg,reason:"Signature is not valid base64url."};}
+  const ok=await subtle().verify("HMAC",await hmacKey(secret,alg),sig,new TextEncoder().encode(p[0]+"."+p[1]));
   return {valid:ok,alg};
 }
 function pemToDer(pem){const b=pem.replace(/-----[^-]+-----/g,"").replace(/\s+/g,"");const bin=typeof atob==="function"?atob(b):Buffer.from(b,"base64").toString("binary");return Uint8Array.from(bin,c=>c.charCodeAt(0));}
@@ -247,7 +262,8 @@ export async function verifyAsymmetric(token,keyInput){
   const header=JSON.parse(b64urlToText(p[0])); const alg=header.alg;
   if(!/^(RS|PS|ES)(256|384|512)$/.test(alg||"")) return {valid:false,alg,reason:"Only RS, PS and ES algs are accepted here."};
   const key=await importVerifyKey(keyInput,alg);
-  const ok=await subtle().verify(algParams(alg),key,b64urlToBytes(p[2]),new TextEncoder().encode(p[0]+"."+p[1]));
+  let sig; try{sig=b64urlToBytes(p[2]);}catch{return {valid:false,alg,reason:"Signature is not valid base64url."};}
+  const ok=await subtle().verify(algParams(alg),key,sig,new TextEncoder().encode(p[0]+"."+p[1]));
   return {valid:ok,alg};
 }
 export async function generateJWK(kind="EC"){
@@ -275,6 +291,7 @@ export async function jwkToPem(jwk,alg){
 export async function jwkThumbprint(jwk){
   const req={RSA:["e","kty","n"],EC:["crv","kty","x","y"],OKP:["crv","kty","x"],oct:["k","kty"]}[jwk.kty];
   if(!req) throw new Error("Unsupported kty "+jwk.kty);
+  for(const k of req) if(typeof jwk[k]!=="string"||!jwk[k]) throw new Error("JWK is missing required member "+k+" for thumbprint");
   const ordered={}; for(const k of [...req].sort()) ordered[k]=jwk[k];
   const digest=await subtle().digest("SHA-256",new TextEncoder().encode(JSON.stringify(ordered)));
   return bytesToB64url(new Uint8Array(digest));
@@ -285,7 +302,8 @@ export function checkClaimPolicy(payload,policy={}){
   if(policy.iss&&payload?.iss!==policy.iss) findings.push(f("critical",`iss "${payload?.iss}" does not match policy issuer "${policy.iss}".`));
   if(policy.aud){const auds=Array.isArray(payload?.aud)?payload.aud:[payload?.aud]; if(!auds.includes(policy.aud)) findings.push(f("critical",`aud does not include policy audience "${policy.aud}".`));}
   if(policy.maxLifetimeSeconds&&typeof payload?.exp==="number"&&typeof payload?.iat==="number"&&payload.exp-payload.iat>policy.maxLifetimeSeconds) findings.push(f("high","Token lifetime exceeds policy maximum."));
-  if(policy.algAllowlist&&policy.alg&&!policy.algAllowlist.includes(policy.alg)) findings.push(f("critical",`alg "${policy.alg}" is outside the policy allowlist.`));
+  if(policy.algAllowlist&&!policy.alg) findings.push(f("critical","Policy has an alg allowlist but the token alg was not supplied, so it cannot be checked. Failing closed."));
+  else if(policy.algAllowlist&&!policy.algAllowlist.includes(policy.alg)) findings.push(f("critical",`alg "${policy.alg}" is outside the policy allowlist.`));
   if(!findings.length) findings.push(f("ok","Claims satisfy the supplied policy."));
   return findings;
 }
@@ -332,4 +350,13 @@ export function encodeShareableFindings(result){
   const safe={kind:result.kind,error:result.error||null,findings:(result.findings||[]).map(x=>({level:x.level,message:x.message})),sharedAt:new Date().toISOString(),note:"Findings only. No token, claims or key material included."};
   return textToB64url(JSON.stringify(safe));
 }
-export function decodeShareableFindings(encoded){return JSON.parse(b64urlToText(encoded));}
+export function decodeShareableFindings(encoded){
+  const raw=JSON.parse(b64urlToText(encoded));
+  if(!isPlainObject(raw)) throw new Error("Shared findings must be an object");
+  const levels=["critical","high","medium","low","ok"];
+  const findings=(Array.isArray(raw.findings)?raw.findings:[]).slice(0,200).map(x=>({
+    level:levels.includes(x?.level)?x.level:"low",
+    message:String(x?.message??"").slice(0,1000)
+  }));
+  return {kind:String(raw.kind??"unknown").slice(0,40),error:raw.error?String(raw.error).slice(0,500):null,findings,sharedAt:raw.sharedAt??null,note:String(raw.note??"Findings only. No token, claims or key material included.").slice(0,500)};
+}
