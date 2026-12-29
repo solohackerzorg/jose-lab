@@ -1,0 +1,14 @@
+[build-system]
+requires=["setuptools>=61"]
+build-backend="setuptools.build_meta"
+[project]
+name="jose-lab"
+version="3.0.0"
+description="Local JWT, JWE and JWK security checks"
+readme="README.md"
+requires-python=">=3.9"
+license={text="MIT"}
+authors=[{name="Muhammad Naseer"}]
+keywords=["jwt","jwe","jwk","jose","security"]
+[project.scripts]
+jose-lab="jose_lab.cli:main"

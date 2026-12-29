@@ -91,3 +91,18 @@ console.log(`v2 ok, total ${n} tests passed`);
   ok(threw, "thumbprint missing member refused");
 }
 console.log(`cycle2 ok, total ${n} tests passed`);
+// v3 advancements
+{
+ const {scoreFindings,riskyClaims,checkWeakHSSecret,ecdsaSignatureCheck,analyzeJWK,analyzeJWT,signHS}=await import("../docs/core.js");
+ assert.equal(scoreFindings([{level:"critical"}]).grade,"C");
+ assert.ok(riskyClaims({admin:true,role:"admin"}).length>=2);
+ const t=await signHS({alg:"HS256",typ:"JWT"},{sub:"1"},"secret");
+ const w=await checkWeakHSSecret(t); assert.equal(w.weak,true); assert.equal(w.secret,"secret");
+ assert.ok(ecdsaSignatureCheck("ES256","AAAA").length>=1);
+ const weakRsa=analyzeJWK(JSON.stringify({kty:"RSA",kid:"x",n:"AQAB",e:"AQAB"}));
+ assert.ok(weakRsa.findings.some(x=>/below 2048/.test(x.message)));
+ const b64=analyzeJWT(Buffer.from('{"alg":"HS256","b64":false,"crit":["b64"]}').toString('base64url')+"."+Buffer.from('{"sub":"1","exp":4102444800}').toString('base64url')+".eA");
+ assert.ok(b64.findings.some(x=>/RFC 7797/.test(x.message)));
+ assert.ok(b64.score!==undefined&&b64.fingerprint.length);
+ console.log("v3 ok");
+}
