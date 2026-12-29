@@ -1,10 +1,10 @@
 <p align="center"><img src="docs/logo.svg" alt="JOSE Lab logo" width="560"></p>
 
-# JOSE Lab
+# JOSE Lab: JWT, JWE and JWK Security Analyzer
 
-A client side playground for auditing JWT, JWE and JWK material. Paste a token, get the decoded structure and a plain language list of the mistakes that real parsers and real applications get wrong.
+JOSE Lab is a free, open-source JWT decoder and JOSE security analyzer for auditing JSON Web Tokens (JWT/JWS), JSON Web Encryption (JWE) and JSON Web Keys (JWK/JWKS) entirely in your browser. Paste a token or key set to decode its structure and get plain-language findings for the mistakes real parsers and applications get wrong, including `alg: none`, duplicate JSON keys, `crit` abuse, key confusion, weak PBES2 parameters and unsafe AES-GCM settings.
 
-**Live demo:** https://solohackerzorg.github.io/jose-lab/
+**[Open the live JOSE Lab JWT security analyzer](https://solohackerzorg.github.io/jose-lab/)** or use the [command-line interface and GitHub Action](#cli-and-github-action) in CI.
 
 Nothing you paste leaves your browser. Analysis runs entirely in local JavaScript with no tracking. Two explicit exceptions: the optional live JWKS fetch (only when you enter an issuer URL and press Fetch) and opt-in local history (off by default, stored only in your browser).
 
@@ -79,13 +79,30 @@ python3 -m http.server --directory docs 8000
 node tests/test.mjs
 ```
 
+## Frequently asked questions
+
+### Is JOSE Lab a JWT decoder?
+Yes. It decodes JWT/JWS headers, payloads and signatures, and also analyzes compact JWE tokens and JWK/JWKS key sets. Decoding is not verification: use the sign and verify tools or your server-side verifier with pinned keys before trusting a token.
+
+### Does JOSE Lab upload my token?
+No. Token and key analysis runs locally in your browser with no tracking. The only network feature is the optional live JWKS fetch, which runs only when you enter an issuer URL and press Fetch. Local history is opt-in, off by default, and stored only in your browser.
+
+### What JWT security problems can it detect?
+It checks algorithm allowlists, `alg: none`, empty signatures, duplicate JSON keys, `crit` header rules, `kid` injection patterns, embedded keys, token-supplied key URLs, invalid NumericDate claims and HMAC key-confusion risks, among other structural issues listed above.
+
+### Can I use JOSE Lab in CI?
+Yes. The repository includes a Node.js CLI and a GitHub Action that can fail a build on findings at a chosen severity. See [CLI and GitHub Action](#cli-and-github-action).
+
+### Does JOSE Lab decrypt JWE tokens?
+No. JWE decryption is intentionally not offered. JOSE Lab audits JWE headers and cryptographic parameters, such as PBES2 iteration counts and AES-GCM IV and tag lengths.
+
 ## Limits
 
 JOSE Lab audits structure and can verify signatures locally for learning and debugging. Never paste production secrets or private keys into any website. Production verification belongs server side with pinned keys, an explicit algorithm allowlist, and issuer and audience validation. JWE decryption is intentionally not offered.
 
 ## Author
 
-Muhammad Naseer, application security and cryptography engineer, collaborator on [latchset/jwcrypto](https://github.com/latchset/jwcrypto). More work at [github.com/solohackerzorg](https://github.com/solohackerzorg).
+Muhammad Naseer, application security and cryptography engineer, collaborator on [latchset/jwcrypto](https://github.com/latchset/jwcrypto). More open-source security work by Muhammad Naseer is on [his GitHub profile](https://github.com/solohackerzorg).
 
 ## License
 
