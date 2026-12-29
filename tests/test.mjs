@@ -1,0 +1,20 @@
+import assert from "node:assert";
+import { analyze, analyzeJWT, analyzeJWE, analyzeJWK, findDuplicateKeys } from "../docs/core.js";
+let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
+const has = (r, s) => r.findings.some(x => x.message.includes(s));
+
+ok(findDuplicateKeys('{"a":1,"a":2,"b":{"c":1,"c":2}}').join() === "a,b.c", "dup keys");
+const good = analyzeJWT("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImtleS0xIn0.eyJzdWIiOiIxMjMiLCJuYW1lIjoiRGVtbyIsImlhdCI6MTczNTY4OTYwMCwiZXhwIjo0MTAyNDQ0ODAwfQ.ZGVtby1zaWduYXR1cmUtbm90LXJlYWw", 1735689600);
+ok(good.payload.sub === "123", "decode payload");
+const none = analyzeJWT("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiIsImV4cCI6NDEwMjQ0NDgwMH0.");
+ok(has(none, 'alg is "none"'), "none warning");
+const dup = analyzeJWT("eyJhbGciOiJIUzI1NiIsImFsZyI6Im5vbmUiLCJ0eXAiOiJKV1QifQ.eyJzdWIiOiJhIiwic3ViIjoiYWRtaW4iLCJleHAiOjQxMDI0NDQ4MDB9.eA");
+ok(has(dup, 'Duplicate JSON key "alg"') && has(dup, 'Duplicate JSON key "sub"'), "dup token");
+const exp = analyzeJWT("eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InJzYS0yMDI0In0.eyJzdWIiOiIxMjMiLCJleHAiOjE2MDAwMDAwMDAsIm5iZiI6MTcwMDAwMDAwMCwiaWF0IjoidG9tb3Jyb3cifQ.c2ln", 1735689600);
+ok(has(exp, "expired") && has(exp, "iat must be a finite NumericDate"), "dates");
+const jwe = analyzeJWE("eyJhbGciOiJQQkVTMi1IUzI1NitBMTI4S1ciLCJlbmMiOiJBMTI4R0NNIiwicDJjIjoxMDAsInAycyI6ImMyaHZjblEiLCJ6aXAiOiJERUYiLCJjcml0IjpbImV4cCJdLCJleHAiOjF9.d3JhcHBlZA.MTIzNDU2Nzg.Y2lwaGVy.dGFnMTIz");
+ok(has(jwe, "p2c is 100") && has(jwe, "salt") && has(jwe, "AES-GCM IV is 8") && has(jwe, "tag is 6"), "jwe checks");
+const jwk = analyzeJWK('{"keys":[{"kty":"RSA","kid":"a","n":"abc","e":"AQAB"},{"kty":"EC","kid":"a","crv":"P-999","x":"x","y":"y"},{"kty":"oct","kid":"b","k":"c2VjcmV0"}]}');
+ok(has(jwk, 'Duplicate kid "a"') && has(jwk, 'unknown crv') && has(jwk, "symmetric oct"), "jwk checks");
+ok(analyze('{"kty":"oct","k":"AA"}').kind === "JWK", "auto detect");
+console.log(`${n} tests passed`);
