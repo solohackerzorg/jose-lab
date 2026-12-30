@@ -190,3 +190,74 @@ console.log(`cycle2 ok, total ${n} tests passed`);
   assert.ok(elapsed < 5000, `large JWKS analyzed in ${elapsed.toFixed(0)} ms (limit 5000 ms)`);
   console.log(`v3.1 ok (large JWKS 2000 keys in ${elapsed.toFixed(0)} ms)`);
 }
+
+// Cycle 7: false-clean hardening, CBC/ECDH JWE params, same-kid rotation diff
+{
+  const core = await import("../docs/core.js");
+  const { analyzeJWT, analyzeJWE, analyzeJWK, diffTokens, checkWeakHSSecret, verifyHS, fetchJWKS, textToB64url, bytesToB64url } = core;
+  const has = (r, s) => r.findings.some(x => x.message.includes(s));
+  const tok = (h, p, s = "eA") => textToB64url(JSON.stringify(h)) + "." + textToB64url(JSON.stringify(p)) + "." + s;
+
+  // Empty or malformed key sets must never score clean
+  assert.ok(has(analyzeJWK('{"keys":[]}'), "empty"), "empty JWKS flagged");
+  assert.ok(!analyzeJWK('{"keys":[]}').findings.some(x => x.level === "ok"), "empty JWKS not ok");
+  assert.ok(has(analyzeJWK('{"keys":{}}'), "keys must be an array"), "non-array keys flagged");
+  assert.ok(has(analyzeJWK('{"kty":"RSA","kid":"x","n":"!!!","e":"AQAB"}'), "not valid base64url"), "invalid RSA modulus flagged");
+  assert.ok(has(analyzeJWK('{"kty":"OKP","crv":"Ed25519","kid":"x"}'), "missing x"), "OKP missing x flagged");
+  assert.ok(has(analyzeJWK(JSON.stringify({kty:"OKP",crv:"Ed25519",kid:"x",x:bytesToB64url(new Uint8Array(10))})), "expected 32"), "OKP x length flagged");
+  assert.ok(has(analyzeJWK('{"kty":"EC","crv":"P-256","kid":"x","x":"AAAA","y":"AAAA","alg":"RS256"}'), "key confusion"), "EC key bound to RS256 flagged");
+  assert.ok(has(analyzeJWK('{"kty":"RSA","kid":123,"n":"abc","e":"AQAB"}'), "kid must be a non-empty string"), "non-string kid flagged");
+
+  // Invalid signature encoding and invalid UTF-8 must not pass as clean
+  assert.ok(has(analyzeJWT(tok({alg:"HS256",typ:"JWT"},{sub:"1",iss:"i",aud:"a",exp:4102444800},"A")), "Signature is not valid base64url"), "invalid signature encoding flagged");
+  const badUtf8 = textToB64url('{"alg":"HS256"}') + "." + bytesToB64url(new Uint8Array([123,34,115,117,98,34,58,34,255,34,125])) + ".eA";
+  assert.ok(analyzeJWT(badUtf8).error, "invalid UTF-8 payload rejected");
+  assert.throws(() => core.b64urlToBytes("A"), /base64url/, "length mod 4 == 1 rejected");
+
+  // Claim types and date consistency
+  const claims = analyzeJWT(tok({alg:"HS256"},{iss:123,aud:[123,""],sub:{},exp:1000,iat:2000,nbf:3000}), 500);
+  assert.ok(has(claims, "iss must be a non-empty string"), "iss type flagged");
+  assert.ok(has(claims, "aud must be"), "aud type flagged");
+  assert.ok(has(claims, "sub must be a non-empty string"), "sub type flagged");
+  assert.ok(has(claims, "nbf is after exp"), "nbf after exp flagged");
+  assert.ok(has(claims, "iat is after exp"), "iat after exp flagged");
+
+  // JWE CBC tag/ciphertext and ECDH-ES epk / wrapped-key presence
+  const cbc = analyzeJWE(textToB64url('{"alg":"RSA-OAEP","enc":"A256CBC-HS512"}') + ".eA." + bytesToB64url(new Uint8Array(16)) + "." + bytesToB64url(new Uint8Array(10)) + "." + bytesToB64url(new Uint8Array(5)));
+  assert.ok(has(cbc, "AES-CBC tag is 5 octets, expected 32"), "CBC tag length flagged");
+  assert.ok(has(cbc, "ciphertext is 10 octets"), "CBC ciphertext block size flagged");
+  const ecdh = analyzeJWE(textToB64url('{"alg":"ECDH-ES","enc":"A128GCM"}') + ".." + bytesToB64url(new Uint8Array(12)) + ".eA." + bytesToB64url(new Uint8Array(16)));
+  assert.ok(has(ecdh, "epk"), "ECDH-ES missing epk flagged");
+  const noWrap = analyzeJWE(textToB64url('{"alg":"RSA-OAEP","enc":"A128GCM"}') + ".." + bytesToB64url(new Uint8Array(12)) + ".eA." + bytesToB64url(new Uint8Array(16)));
+  assert.ok(has(noWrap, "encrypted key part is empty"), "missing wrapped key flagged");
+  const badPart = analyzeJWE(textToB64url('{"alg":"RSA-OAEP","enc":"A128GCM"}') + ".!!!." + bytesToB64url(new Uint8Array(12)) + ".eA." + bytesToB64url(new Uint8Array(16)));
+  assert.ok(has(badPart, "not valid base64url"), "invalid JWE part flagged");
+
+  // Same-kid key material rotation is a diff (values never echoed)
+  const rot = diffTokens('{"keys":[{"kty":"RSA","kid":"a","n":"abc","e":"AQAB"}]}',
+                         '{"keys":[{"kty":"RSA","kid":"a","n":"xyz","e":"AQAB"}]}');
+  assert.ok(rot.changes.some(c => c.path === "keys.a" && c.type === "changed"), "same-kid rotation detected");
+  assert.ok(!JSON.stringify(rot).includes("xyz"), "diff does not echo key material");
+
+  // Weak-secret check is honest on non-HMAC tokens; duplicate header keys fail verify closed
+  const weakRs = await checkWeakHSSecret(tok({alg:"RS256"},{sub:1}));
+  assert.equal(weakRs.checked, 0, "weak check does not claim tries on RS256");
+  assert.ok(weakRs.skipped, "weak check reports skipped");
+  const dupAlg = textToB64url('{"alg":"none","alg":"HS256"}') + "." + textToB64url('{"sub":1}') + ".eA";
+  assert.equal((await verifyHS(dupAlg, "secret")).valid, false, "duplicate alg verify refused");
+  assert.match((await verifyHS(dupAlg, "secret")).reason, /[Dd]uplicate/, "duplicate alg reason given");
+
+  // JWKS fetch timeout covers a slow response body, and credentialed URLs are refused
+  let msg = "";
+  try {
+    await fetchJWKS("https://issuer.example/jwks.json", { timeoutMs: 50,
+      fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null },
+        text: () => new Promise(r => setTimeout(() => r('{"keys":[]}'), 400)) }) });
+  } catch (e) { msg = e.message; }
+  assert.match(msg, /timed out/, "slow JWKS body times out");
+  msg = "";
+  try { await fetchJWKS("https://user:pass@issuer.example/jwks.json", { fetchImpl: async () => { throw new Error("must not fetch"); } }); }
+  catch (e) { msg = e.message; }
+  assert.match(msg, /credentials/, "credentialed JWKS URL refused");
+  console.log("cycle7 core ok");
+}

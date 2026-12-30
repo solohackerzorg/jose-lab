@@ -1,6 +1,19 @@
-import sys,json
+import json
+import sys
+
 from . import analyze_jwt
-def main():
-    token=sys.argv[1] if len(sys.argv)>1 else sys.stdin.read()
-    print(json.dumps(analyze_jwt(token),indent=2))
-if __name__=="__main__": main()
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 1 or argv[0] in ("-h", "--help"):
+        print("Usage: jose-lab <token>", file=sys.stderr)
+        return 2 if len(argv) != 1 else 0
+    result = analyze_jwt(argv[0])
+    print(json.dumps(result, indent=2))
+    serious = any(f["level"] in ("critical", "high") for f in result["findings"])
+    return 1 if result.get("error") or serious else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -22,13 +22,15 @@ Nothing you paste leaves your browser. Analysis runs entirely in local JavaScrip
 **JWE**
 - Key management and content encryption allowlists, `RSA1_5` padding oracle warning
 - PBES2 `p2c` iteration count and `p2s` salt length from RFC 7518
-- AES-GCM IV length (96 bit) and tag length (128 bit), AES-CBC IV length
+- AES-GCM IV length (96 bit) and tag length (128 bit), AES-CBC IV, tag and ciphertext block lengths
+- ECDH-ES `epk` ephemeral key requirement and wrapped-key presence for key-wrapping algorithms
 - `zip` compression warnings and decompression size limits
 
 **JWK / JWKS**
 - `kty` and `crv` validation, duplicate `kid` values in a key set
 - Private key material and symmetric `oct` keys in published key sets
 - Algorithm binding mistakes such as an RSA key bound to an HMAC algorithm
+- Empty key sets, missing required members and invalid base64url key material never score clean
 
 ## Tools
 
@@ -40,7 +42,7 @@ Nothing you paste leaves your browser. Analysis runs entirely in local JavaScrip
 - **Attack library** alg none, duplicate keys, kid traversal and SQL injection, crit bypass, embedded jwk and key confusion setup, each with the lesson and defense.
 - **Shareable findings** a link that carries findings only, never the token, claims or key material.
 - **Live JWKS fetch** enter an issuer JWKS URL to fetch and analyze its keys, with key rotation (added/removed `kid`) against the previous fetch. Honest CORS limit: if the issuer does not send `Access-Control-Allow-Origin` for the page, the browser blocks the read and JOSE Lab says so, with paste-the-JSON as fallback. Plaintext http key URLs are refused except localhost.
-- **Token diff** compare two tokens or key sets: header, payload, `kid` and score changes.
+- **Token diff** compare two tokens or key sets: header, payload, `kid`, same-`kid` key material rotation and score changes.
 - **Local history** opt-in, off by default. When enabled, the last 20 analyzed inputs are kept in browser localStorage on your device only, with one-click restore and clear.
 - **Theme, shortcuts, command palette** light/dark theme, `Ctrl/Cmd+K` command palette with arrow-key navigation, `Ctrl+Enter` to analyze, `Alt+T` for theme. Skip link, labelled controls, visible focus and screen-reader announcements for score and findings.
 - **Robustness** fuzz-tested analyzer: malformed, deeply nested and oversized inputs are rejected with findings instead of crashing. A 2,000-key JWKS analyzes in well under a second.
@@ -68,7 +70,7 @@ The extension in `vscode-extension/` analyzes a selected token or clipboard toke
 
 ## Samples
 
-The demo ships with a clean JWT, an `alg: none` token, a duplicate key token, expired and malformed dates, a weak PBES2 JWE and a broken JWKS. Load one and read the findings.
+The demo ships with a well-formed JWT, an `alg: none` token, a duplicate key token, expired and malformed dates, a weak PBES2 JWE and a broken JWKS. Load one and read the findings.
 
 ## Run locally
 

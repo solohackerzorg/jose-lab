@@ -1,87 +1,17 @@
-<p align="center"><img src="docs/logo.svg" alt="JOSE Lab logo" width="560"></p>
+# JOSE Lab (Python)
 
-# JOSE Lab
+Local structural checks for JSON Web Tokens: duplicate JSON keys, `alg` allowlist and `alg: none`, empty-signature mismatches, finite `exp`/`nbf`/`iat` NumericDate values, expiry, and risky admin claims. Malformed input returns findings instead of raising.
 
-A client side playground for auditing JWT, JWE and JWK material. Paste a token, get the decoded structure and a plain language list of the mistakes that real parsers and real applications get wrong.
+This package audits structure only; it does not verify signatures. Production verification belongs server side with pinned keys and an explicit algorithm allowlist.
 
-**Live demo:** https://solohackerzorg.github.io/jose-lab/
+The full JOSE Lab, with JWE/JWK analysis, sign/verify tools and an attack library, runs in the browser at https://solohackerzorg.github.io/jose-lab/ and in the repository at https://github.com/solohackerzorg/jose-lab.
 
-Nothing you paste leaves your browser. Analysis runs entirely in local JavaScript, with no network calls, no storage and no tracking.
+```python
+from jose_lab import analyze_jwt
 
-## What it checks
-
-**JWT / JWS**
-- Header, payload and signature decoding
-- `alg` allowlist, `alg: none`, empty signature mismatches
-- `crit` rules from RFC 7515 section 4.1.11: duplicates, self reference, standard parameters, missing extensions
-- `kid` injection patterns, embedded `jwk`, token supplied `jku` / `x5u` key URLs
-- Duplicate JSON keys in header and payload, the parser differential behind claim smuggling
-- `exp`, `nbf`, `iat` as finite NumericDate values, with NaN, Infinity and string dates rejected
-- HMAC key confusion guidance when an asymmetric public key could be abused as a shared secret
-
-**JWE**
-- Key management and content encryption allowlists, `RSA1_5` padding oracle warning
-- PBES2 `p2c` iteration count and `p2s` salt length from RFC 7518
-- AES-GCM IV length (96 bit) and tag length (128 bit), AES-CBC IV length
-- `zip` compression warnings and decompression size limits
-
-**JWK / JWKS**
-- `kty` and `crv` validation, duplicate `kid` values in a key set
-- Private key material and symmetric `oct` keys in published key sets
-- Algorithm binding mistakes such as an RSA key bound to an HMAC algorithm
-
-## Tools
-
-- **Sign and verify** HS256/384/512 signing and verification, RS/PS/ES verification with a public key PEM or JWK via WebCrypto. HMAC verification refuses asymmetric tokens, so key confusion cannot sneak through this UI.
-- **Token builder** claims JSON in, signed token out.
-- **Key tools** generate EC, RSA and oct JWKs, convert PEM to JWK and JWK to PEM, compute RFC 7638 thumbprints.
-- **Claim policy** required claims, issuer, audience, maximum lifetime and algorithm allowlist.
-- **x5c and nested JWT** leaf certificate validity dates parsed from DER, nested tokens flagged for separate audit.
-- **Attack library** alg none, duplicate keys, kid traversal and SQL injection, crit bypass, embedded jwk and key confusion setup, each with the lesson and defense.
-- **Shareable findings** a link that carries findings only, never the token, claims or key material.
-
-## CLI and GitHub Action
-
-```bash
-node cli/jose-lab.mjs "<token>" --fail-on high
-node cli/jose-lab.mjs --file token.txt --json --policy policy.json
-node cli/jose-lab.mjs --attacks
+result = analyze_jwt(token)
+for finding in result["findings"]:
+    print(finding["level"], finding["message"])
 ```
 
-Use it in CI as a GitHub Action:
-
-```yaml
-- uses: solohackerzorg/jose-lab@main
-  with:
-    token: ${{ secrets.SAMPLE_TOKEN }}
-    fail-on: high
-```
-
-## VS Code extension
-
-The extension in `vscode-extension/` analyzes a selected token or clipboard token locally in the editor. Marketplace publishing needs the publisher account token, see the extension folder.
-
-## Samples
-
-The demo ships with a clean JWT, an `alg: none` token, a duplicate key token, expired and malformed dates, a weak PBES2 JWE and a broken JWKS. Load one and read the findings.
-
-## Run locally
-
-```bash
-git clone https://github.com/solohackerzorg/jose-lab.git
-cd jose-lab
-python3 -m http.server --directory docs 8000
-node tests/test.mjs
-```
-
-## Limits
-
-JOSE Lab audits structure and can verify signatures locally for learning and debugging. Never paste production secrets or private keys into any website. Production verification belongs server side with pinned keys, an explicit algorithm allowlist, and issuer and audience validation. JWE decryption is intentionally not offered.
-
-## Author
-
-Muhammad Naseer, application security and cryptography engineer, collaborator on [latchset/jwcrypto](https://github.com/latchset/jwcrypto). More work at [github.com/solohackerzorg](https://github.com/solohackerzorg).
-
-## License
-
-MIT
+MIT license. By Muhammad Naseer.

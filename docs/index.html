@@ -84,12 +84,10 @@ kbd{font-family:ui-monospace,monospace;background:#12365e;color:#cfe6ff;border-r
 
 <section class="grid" style="margin-top:18px">
 <div class="card"><h3>Sign / Verify / Build</h3>
-<label class="muted">Secret (HS) or public key PEM/JWK (RS/ES verify)</label>
-<label class="sr-only" for="key">Verification key or secret</label><textarea id="key" style="min-height:80px" placeholder="shared secret, or -----BEGIN PUBLIC KEY-----, or JWK JSON"></textarea>
+<label class="muted" for="key">Secret (HS) or public key PEM/JWK (RS/ES verify)</label><textarea id="key" style="min-height:80px" placeholder="shared secret, or -----BEGIN PUBLIC KEY-----, or JWK JSON"></textarea>
 <div class="row"><label class="sr-only" for="alg">Signing algorithm</label><select id="alg" style="width:auto"><option>HS256</option><option>HS384</option><option>HS512</option></select>
 <button id="sign">Sign payload below</button><button id="verify">Verify input token</button></div>
-<label class="muted">Builder claims JSON</label>
-<label class="sr-only" for="claims">Builder claims JSON</label><textarea id="claims" style="min-height:90px">{"sub":"123","iss":"https://issuer.example","aud":"api","exp":4102444800}</textarea>
+<label class="muted" for="claims">Builder claims JSON</label><textarea id="claims" style="min-height:90px">{"sub":"123","iss":"https://issuer.example","aud":"api","exp":4102444800}</textarea>
 <div class="row"><button id="build">Build token</button></div><pre id="signOut">Ready.</pre></div>
 <div class="card"><h3>Keys: generate, convert, thumbprint</h3>
 <div class="row"><label class="sr-only" for="keyKind">Key type to generate</label><select id="keyKind" style="width:auto"><option>EC</option><option>RSA</option><option>oct</option></select>
@@ -146,9 +144,9 @@ kbd{font-family:ui-monospace,monospace;background:#12365e;color:#cfe6ff;border-r
 <footer><span>Built by Muhammad Naseer, collaborator on latchset/jwcrypto.</span><span><a href="https://github.com/solohackerzorg/jose-lab">JOSE Lab source code on GitHub</a> · <a href="https://github.com/solohackerzorg">solohackerzorg</a></span></footer>
 </div>
 <script type="module">
-import { analyze, reportText, checkWeakHSSecret, signHS, verifyHS, verifyAsymmetric, buildToken, generateJWK, pemToJwk, jwkToPem, jwkThumbprint, checkClaimPolicy, ATTACK_LIBRARY, encodeShareableFindings, decodeShareableFindings, fetchJWKS, diffTokens, createHistoryEntry, addHistoryEntry, sanitizeHistory, filterCommands } from "./core.js";
+import { analyze, reportText, checkWeakHSSecret, signHS, verifyHS, verifyAsymmetric, buildToken, generateJWK, pemToJwk, jwkToPem, jwkThumbprint, checkClaimPolicy, ATTACK_LIBRARY, encodeShareableFindings, decodeShareableFindings, fetchJWKS, diffTokens, createHistoryEntry, addHistoryEntry, sanitizeHistory, filterCommands, textToB64url, bytesToB64url } from "./core.js";
 const samples = {
- "Clean JWT":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImtleS0xIn0.eyJzdWIiOiIxMjMiLCJuYW1lIjoiRGVtbyIsImlhdCI6MTczNTY4OTYwMCwiZXhwIjo0MTAyNDQ0ODAwfQ.ZGVtby1zaWduYXR1cmUtbm90LXJlYWw",
+ "Well-formed JWT":(()=>{const now=Math.floor(Date.now()/1000);return textToB64url(JSON.stringify({alg:"HS256",typ:"JWT",kid:"key-1"}))+"."+textToB64url(JSON.stringify({sub:"123",name:"Demo",iss:"https://issuer.example",aud:"api",iat:now,exp:now+3600}))+"."+bytesToB64url(new Uint8Array(32).fill(7));})(),
  "alg none":"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiIsImV4cCI6NDEwMjQ0NDgwMH0.",
  "Duplicate keys":"eyJhbGciOiJIUzI1NiIsImFsZyI6Im5vbmUiLCJ0eXAiOiJKV1QifQ.eyJzdWIiOiJhIiwic3ViIjoiYWRtaW4iLCJleHAiOjQxMDI0NDQ4MDB9.eA",
  "Expired + bad dates":"eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InJzYS0yMDI0In0.eyJzdWIiOiIxMjMiLCJleHAiOjE2MDAwMDAwMDAsIm5iZiI6MTcwMDAwMDAwMCwiaWF0IjoidG9tb3Jyb3cifQ.c2ln",
@@ -171,9 +169,9 @@ function run(){
 document.querySelector("#analyze").onclick=run;
 input.addEventListener("input",run);
 document.querySelector("#print").onclick=()=>{if(!last)run();window.print();};
-document.querySelector("#weak").onclick=async e=>{e.target.textContent="Checking common secrets locally...";try{const r=await checkWeakHSSecret(input.value);score.textContent=r.weak?`WEAK SECRET FOUND: "${r.secret}" after ${r.checked} tries. Rotate immediately.`:`No common secret matched (${r.checked} checked locally).`;}catch(err){score.textContent="Weak check error: "+err.message;}e.target.textContent="Check weak HS secret";};
+document.querySelector("#weak").onclick=async e=>{e.target.textContent="Checking common secrets locally...";try{const r=await checkWeakHSSecret(input.value);score.textContent=r.skipped?r.reason:r.weak?`WEAK SECRET FOUND: "${r.secret}" after ${r.checked} tries. Rotate immediately.`:`No common secret matched (${r.checked} checked locally).`;}catch(err){score.textContent="Weak check error: "+err.message;}e.target.textContent="Check weak HS secret";};
 document.querySelector("#clear").onclick=()=>{input.value="";run();};
-document.querySelector("#copy").onclick=async e=>{ if(!last) run(); if(last){await navigator.clipboard.writeText(reportText(last)); e.target.textContent="Copied"; setTimeout(()=>e.target.textContent="Copy report",1200);} };
+document.querySelector("#copy").onclick=async e=>{ if(!last) run(); if(last){try{await navigator.clipboard.writeText(reportText(last)); e.target.textContent="Copied";}catch{decoded.textContent=reportText(last); e.target.textContent="Clipboard blocked, report shown below";} setTimeout(()=>e.target.textContent="Copy report",1600);} };
 input.value=samples["Duplicate keys"]; run();
 
 const $=id=>document.querySelector(id);
