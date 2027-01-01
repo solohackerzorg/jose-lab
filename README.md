@@ -17,13 +17,17 @@ Nothing you paste leaves your browser. Analysis runs entirely in local JavaScrip
 - `kid` injection patterns, embedded `jwk`, token supplied `jku` / `x5u` key URLs
 - Duplicate JSON keys in header and payload, the parser differential behind claim smuggling
 - `exp`, `nbf`, `iat` as finite NumericDate values, with NaN, Infinity and string dates rejected
+- Signature lengths that can never verify for the declared `alg` (HS, EdDSA, RS/PS, ECDSA r/s range)
 - HMAC key confusion guidance when an asymmetric public key could be abused as a shared secret
+- Paste a full `Authorization: Bearer ...` value; the prefix is stripped locally
 
 **JWE**
 - Key management and content encryption allowlists, `RSA1_5` padding oracle warning
 - PBES2 `p2c` iteration count and `p2s` salt length from RFC 7518
 - AES-GCM IV length (96 bit) and tag length (128 bit), AES-CBC IV, tag and ciphertext block lengths
-- ECDH-ES `epk` ephemeral key requirement and wrapped-key presence for key-wrapping algorithms
+- ECDH-ES `epk` ephemeral key requirement (curve must match `kty`, exact coordinate lengths) and wrapped-key presence for key-wrapping algorithms
+- AES-GCM key wrapping (`A128GCMKW` and friends) `iv`/`tag` header parameters and exact wrapped-key lengths for AES key wrap and GCM key wrap
+- Implausibly large PBES2 `p2c` values that would stall a decryptor
 - `zip` compression warnings and decompression size limits
 
 **JWK / JWKS**
@@ -31,18 +35,19 @@ Nothing you paste leaves your browser. Analysis runs entirely in local JavaScrip
 - Private key material and symmetric `oct` keys in published key sets
 - Algorithm binding mistakes such as an RSA key bound to an HMAC algorithm
 - Empty key sets, missing required members and invalid base64url key material never score clean
+- EC/OKP curve mismatches, EC points that are not on their named curve, even RSA moduli, `alg: "none"` key bindings, `oth` private material and `use`/`key_ops` conflicts
 
 ## Tools
 
-- **Sign and verify** HS256/384/512 signing and verification, RS/PS/ES verification with a public key PEM or JWK via WebCrypto. HMAC verification refuses asymmetric tokens, so key confusion cannot sneak through this UI.
+- **Sign and verify** HS256/384/512 signing and verification, RS/PS/ES and Ed25519 (EdDSA) verification with a public key PEM or JWK via WebCrypto. HMAC verification refuses asymmetric tokens, so key confusion cannot sneak through this UI. Verification fails closed on duplicate header or payload keys.
 - **Token builder** claims JSON in, signed token out.
-- **Key tools** generate EC, RSA and oct JWKs, convert PEM to JWK and JWK to PEM, compute RFC 7638 thumbprints.
+- **Key tools** generate EC, RSA, Ed25519 and oct JWKs, convert PEM to JWK and JWK to PEM, compute RFC 7638 thumbprints.
 - **Claim policy** required claims, issuer, audience, maximum lifetime and algorithm allowlist.
 - **x5c and nested JWT** leaf certificate validity dates parsed from DER, nested tokens flagged for separate audit.
 - **Attack library** alg none, duplicate keys, kid traversal and SQL injection, crit bypass, embedded jwk and key confusion setup, each with the lesson and defense.
 - **Shareable findings** a link that carries findings only, never the token, claims or key material.
 - **Live JWKS fetch** enter an issuer JWKS URL to fetch and analyze its keys, with key rotation (added/removed `kid`) against the previous fetch. Honest CORS limit: if the issuer does not send `Access-Control-Allow-Origin` for the page, the browser blocks the read and JOSE Lab says so, with paste-the-JSON as fallback. Plaintext http key URLs are refused except localhost.
-- **Token diff** compare two tokens or key sets: header, payload, `kid`, same-`kid` key material rotation and score changes.
+- **Token diff** compare two tokens or key sets: header, payload, `kid`, same-`kid` key material rotation and `alg`/`use` changes, and score changes. Embedded key material is redacted in diff output.
 - **Local history** opt-in, off by default. When enabled, the last 20 analyzed inputs are kept in browser localStorage on your device only, with one-click restore and clear.
 - **Theme, shortcuts, command palette** light/dark theme, `Ctrl/Cmd+K` command palette with arrow-key navigation, `Ctrl+Enter` to analyze, `Alt+T` for theme. Skip link, labelled controls, visible focus and screen-reader announcements for score and findings.
 - **Robustness** fuzz-tested analyzer: malformed, deeply nested and oversized inputs are rejected with findings instead of crashing. A 2,000-key JWKS analyzes in well under a second.
@@ -52,6 +57,7 @@ Nothing you paste leaves your browser. Analysis runs entirely in local JavaScrip
 ```bash
 node cli/jose-lab.mjs "<token>" --fail-on high
 node cli/jose-lab.mjs --file token.txt --json --policy policy.json
+echo "$TOKEN" | node cli/jose-lab.mjs --file -
 node cli/jose-lab.mjs --attacks
 ```
 

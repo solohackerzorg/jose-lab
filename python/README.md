@@ -1,6 +1,6 @@
 # JOSE Lab (Python)
 
-Local structural checks for JSON Web Tokens: duplicate JSON keys, `alg` allowlist and `alg: none`, empty-signature mismatches, finite `exp`/`nbf`/`iat` NumericDate values, expiry, and risky admin claims. Malformed input returns findings instead of raising.
+Local structural checks for JSON Web Tokens: duplicate JSON keys, `alg` allowlist and `alg: none`, `crit` rules, token-supplied `jku`/`x5u` and embedded `jwk`, `kid` injection patterns, empty-signature and signature-length mismatches, finite `exp`/`nbf`/`iat` NumericDate values with claim-type and date-consistency checks, expiry, and risky admin claims. A leading `Bearer ` prefix is accepted. Malformed input returns findings instead of raising.
 
 This package audits structure only; it does not verify signatures. Production verification belongs server side with pinned keys and an explicit algorithm allowlist.
 

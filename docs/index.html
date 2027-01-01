@@ -7,6 +7,7 @@
 <link rel="canonical" href="https://solohackerzorg.github.io/jose-lab/">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta name="theme-color" content="#050b16">
+<meta name="referrer" content="no-referrer">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="JOSE Lab">
 <meta property="og:url" content="https://solohackerzorg.github.io/jose-lab/">
@@ -20,7 +21,7 @@
 <meta name="twitter:image" content="https://solohackerzorg.github.io/jose-lab/social-preview.png">
 <meta name="twitter:image:alt" content="JOSE Lab JWT, JWE and JWK security analyzer">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"JOSE Lab","url":"https://solohackerzorg.github.io/jose-lab/","applicationCategory":"DeveloperApplication","operatingSystem":"Any modern web browser","isAccessibleForFree":true,"license":"https://github.com/solohackerzorg/jose-lab/blob/main/LICENSE","codeRepository":"https://github.com/solohackerzorg/jose-lab","author":{"@type":"Person","name":"Muhammad Naseer","url":"https://github.com/solohackerzorg"},"description":"Free open-source JWT decoder and JOSE security analyzer for auditing JWT, JWE, JWK and JWKS locally in the browser.","featureList":["JWT and JWS decoding and security findings","JWE header and cryptographic parameter checks","JWK and JWKS validation","HS256, HS384 and HS512 signing and verification","Token builder and claim policy checks","Attack library with defenses"]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does JOSE Lab upload my JWT?","acceptedAnswer":{"@type":"Answer","text":"No. Token and key analysis runs locally in your browser. The only network feature is the optional live JWKS fetch, which runs only when you enter an issuer URL and press Fetch."}},{"@type":"Question","name":"What JWT security problems can JOSE Lab detect?","acceptedAnswer":{"@type":"Answer","text":"It checks algorithm allowlists, alg none, empty signatures, duplicate JSON keys, crit header rules, kid injection patterns, embedded keys, token-supplied key URLs, invalid NumericDate claims and HMAC key-confusion risks."}},{"@type":"Question","name":"Can JOSE Lab analyze JWE and JWK material?","acceptedAnswer":{"@type":"Answer","text":"Yes. It audits compact JWE headers and cryptographic parameters and validates JWK and JWKS key sets. JWE decryption is intentionally not offered."}}]}]}
+{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"JOSE Lab","url":"https://solohackerzorg.github.io/jose-lab/","applicationCategory":"DeveloperApplication","operatingSystem":"Any modern web browser","isAccessibleForFree":true,"license":"https://github.com/solohackerzorg/jose-lab/blob/main/LICENSE","codeRepository":"https://github.com/solohackerzorg/jose-lab","author":{"@type":"Person","name":"Muhammad Naseer","url":"https://github.com/solohackerzorg"},"description":"Free open-source JWT decoder and JOSE security analyzer for auditing JWT, JWE, JWK and JWKS locally in the browser.","featureList":["JWT and JWS decoding and security findings","JWE header and cryptographic parameter checks","JWK and JWKS validation","HS256, HS384 and HS512 signing and verification","RS, PS, ES and Ed25519 (EdDSA) signature verification","Bearer-prefixed Authorization header paste support","Token builder and claim policy checks","Attack library with defenses"]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does JOSE Lab upload my JWT?","acceptedAnswer":{"@type":"Answer","text":"No. Token and key analysis runs locally in your browser. The only network feature is the optional live JWKS fetch, which runs only when you enter an issuer URL and press Fetch."}},{"@type":"Question","name":"What JWT security problems can JOSE Lab detect?","acceptedAnswer":{"@type":"Answer","text":"It checks algorithm allowlists, alg none, empty signatures, duplicate JSON keys, crit header rules, kid injection patterns, embedded keys, token-supplied key URLs, invalid NumericDate claims and HMAC key-confusion risks."}},{"@type":"Question","name":"Can JOSE Lab analyze JWE and JWK material?","acceptedAnswer":{"@type":"Answer","text":"Yes. It audits compact JWE headers and cryptographic parameters and validates JWK and JWKS key sets. JWE decryption is intentionally not offered."}}]}]}
 </script>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:#050b16;color:#e8f2ff;background-image:linear-gradient(#0b1b33 1px,transparent 1px),linear-gradient(90deg,#0b1b33 1px,transparent 1px);background-size:44px 44px}
@@ -84,13 +85,13 @@ kbd{font-family:ui-monospace,monospace;background:#12365e;color:#cfe6ff;border-r
 
 <section class="grid" style="margin-top:18px">
 <div class="card"><h3>Sign / Verify / Build</h3>
-<label class="muted" for="key">Secret (HS) or public key PEM/JWK (RS/ES verify)</label><textarea id="key" style="min-height:80px" placeholder="shared secret, or -----BEGIN PUBLIC KEY-----, or JWK JSON"></textarea>
+<label class="muted" for="key">Secret (HS) or public key PEM/JWK (RS/PS/ES/EdDSA verify)</label><textarea id="key" style="min-height:80px" placeholder="shared secret, or -----BEGIN PUBLIC KEY-----, or JWK JSON"></textarea>
 <div class="row"><label class="sr-only" for="alg">Signing algorithm</label><select id="alg" style="width:auto"><option>HS256</option><option>HS384</option><option>HS512</option></select>
 <button id="sign">Sign payload below</button><button id="verify">Verify input token</button></div>
 <label class="muted" for="claims">Builder claims JSON</label><textarea id="claims" style="min-height:90px">{"sub":"123","iss":"https://issuer.example","aud":"api","exp":4102444800}</textarea>
 <div class="row"><button id="build">Build token</button></div><pre id="signOut">Ready.</pre></div>
 <div class="card"><h3>Keys: generate, convert, thumbprint</h3>
-<div class="row"><label class="sr-only" for="keyKind">Key type to generate</label><select id="keyKind" style="width:auto"><option>EC</option><option>RSA</option><option>oct</option></select>
+<div class="row"><label class="sr-only" for="keyKind">Key type to generate</label><select id="keyKind" style="width:auto"><option>EC</option><option>RSA</option><option>Ed25519</option><option>oct</option></select>
 <button id="gen">Generate JWK</button><button id="thumb">Thumbprint of key box</button></div>
 <label class="sr-only" for="keyBox">JWK or PEM key</label><textarea id="keyBox" style="min-height:150px" placeholder="JWK JSON or PEM here"></textarea>
 <div class="row"><button id="pem2jwk">PEM to JWK</button><button id="jwk2pem">JWK to PEM</button></div>
@@ -132,7 +133,7 @@ kbd{font-family:ui-monospace,monospace;background:#12365e;color:#cfe6ff;border-r
 <section class="card" style="margin-top:18px" aria-labelledby="faqHeading"><h3 id="faqHeading">JWT security analyzer FAQ</h3>
 <p class="muted"><strong>Does JOSE Lab upload my JWT?</strong><br>No. Token and key analysis runs locally in your browser. The only network feature is the optional live JWKS fetch, which runs only when you enter an issuer URL and press Fetch.</p>
 <p class="muted"><strong>What JWT security problems can it detect?</strong><br>Algorithm allowlist issues, alg none, empty signatures, duplicate JSON keys, crit header abuse, kid injection patterns, embedded keys, token-supplied key URLs, invalid NumericDate claims and HMAC key-confusion risks.</p>
-<p class="muted"><strong>Can it analyze JWE and JWK material?</strong><br>Yes. It audits compact JWE headers and cryptographic parameters and validates JWK and JWKS key sets. JWE decryption is intentionally not offered. Source code, CLI and GitHub Action are in the <a href="https://github.com/solohackerzorg/jose-lab">JOSE Lab GitHub repository</a>.</p></section>
+<p class="muted"><strong>Can it analyze JWE and JWK material?</strong><br>Yes. It audits compact JWE headers and cryptographic parameters (including AES-GCM key wrapping and wrapped-key lengths) and validates JWK and JWKS key sets, including EC points that are not on their named curve. It also verifies Ed25519 (EdDSA) signatures locally. JWE decryption is intentionally not offered. Source code, CLI and GitHub Action are in the <a href="https://github.com/solohackerzorg/jose-lab">JOSE Lab GitHub repository</a>.</p></section>
 
 <dialog id="palette" aria-labelledby="paletteHeading">
 <h3 id="paletteHeading" style="margin-top:0">Command palette</h3>
@@ -185,7 +186,7 @@ $("#pem2jwk").onclick=async()=>{try{const j=await pemToJwk($("#keyBox").value);$
 $("#jwk2pem").onclick=async()=>{try{show("#keyOut",await jwkToPem(JSON.parse($("#keyBox").value)));}catch(e){show("#keyOut","Error: "+e.message);}};
 $("#policyBtn").onclick=()=>{try{if(!last)run();show("#policyOut",checkClaimPolicy(last.payload||{},{...JSON.parse($("#policy").value),alg:last.header?.alg}));}catch(e){show("#policyOut","Error: "+e.message);}};
 for(const a of ATTACK_LIBRARY){const b=document.createElement("button");b.type="button";b.textContent=a.name;b.onclick=()=>{input.value=a.token;$("#attackLesson").textContent=a.lesson;run();};$("#attacks").append(b);}
-$("#share").onclick=async()=>{if(!last)run();const link=location.origin+location.pathname+"#findings="+encodeShareableFindings(last);await navigator.clipboard.writeText(link);show("#shareOut",link);};
+$("#share").onclick=async()=>{if(!last)run();const link=location.origin+location.pathname+"#findings="+encodeShareableFindings(last);show("#shareOut",link);try{await navigator.clipboard.writeText(link);}catch{show("#shareOut","Clipboard blocked by the browser. Copy the link manually:\n"+link);}};
 if(location.hash.startsWith("#findings=")){try{const shared=decodeShareableFindings(location.hash.slice(10));score.textContent="Shared findings ("+shared.kind+")";findings.innerHTML=shared.findings.map(x=>`<div class="finding ${esc(x.level)}"><span class="tag">${esc(x.level)}</span><span>${esc(x.message)}</span></div>`).join("");decoded.textContent=shared.note;}catch{}}
 
 

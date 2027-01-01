@@ -8,10 +8,14 @@ function core() {
 async function showReport(text) {
   const { analyze, reportText } = await core();
   const result = analyze(text.trim());
+  const report = reportText(result);
+  const decoded = JSON.stringify({ header: result.header, payload: result.payload, sizes: result.sizes, keys: result.keys }, null, 2);
+  // Token-controlled text must not break out of the markdown code fence.
+  const longestRun = Math.max(0, ...((report + decoded).match(/`+/g) || []).map(r => r.length));
+  const fence = "`".repeat(Math.max(3, longestRun + 1));
   const doc = await vscode.workspace.openTextDocument({
     language: "markdown",
-    content: "# JOSE Lab report\n\n```\n" + reportText(result) + "\n```\n\nDecoded:\n\n```json\n" +
-      JSON.stringify({ header: result.header, payload: result.payload, sizes: result.sizes, keys: result.keys }, null, 2) + "\n```\n"
+    content: "# JOSE Lab report\n\n" + fence + "\n" + report + "\n" + fence + "\n\nDecoded:\n\n" + fence + "json\n" + decoded + "\n" + fence + "\n"
   });
   await vscode.window.showTextDocument(doc, { preview: true });
   const bad = result.findings.filter(f => f.level === "critical" || f.level === "high").length;

@@ -261,3 +261,146 @@ console.log(`cycle2 ok, total ${n} tests passed`);
   assert.match(msg, /credentials/, "credentialed JWKS URL refused");
   console.log("cycle7 core ok");
 }
+
+// Cycle 13: false-clean JWK/JWE params, signature lengths, fail-closed verify,
+// Ed25519 verification, Bearer paste, diff redaction, CLI/Python hardening
+{
+  const core = await import("../docs/core.js");
+  const { analyze, analyzeJWT, analyzeJWE, analyzeJWK, diffTokens, verifyHS, verifyAsymmetric,
+    generateJWK, jwkToPem, pemToJwk, checkClaimPolicy, fetchJWKS, signHS, textToB64url, bytesToB64url } = core;
+  const has = (r, s) => r.findings.some(x => x.message.includes(s));
+  const tok = (h, p, s = "eA") => textToB64url(JSON.stringify(h)) + "." + textToB64url(JSON.stringify(p)) + "." + s;
+  const goodP = { sub: "1", iss: "https://i.example", aud: "api", iat: 1700000000, exp: 4102444800 };
+  const b64n = n => bytesToB64url(new Uint8Array(n));
+
+  // Signature lengths that can never verify must not score clean
+  assert.ok(has(analyzeJWT(tok({ alg: "HS256", typ: "JWT", kid: "k" }, goodP)), "HS256 signature is 1 octets, expected 32"), "HS256 short sig flagged");
+  assert.ok(has(analyzeJWT(tok({ alg: "EdDSA", typ: "JWT", kid: "k" }, goodP)), "EdDSA signature is 1 octets"), "EdDSA short sig flagged");
+  assert.ok(has(analyzeJWT(tok({ alg: "RS256", typ: "JWT", kid: "k" }, goodP)), "RS256 signature is 1 octets"), "RS256 short sig flagged");
+  assert.ok(!has(analyzeJWT(tok({ alg: "HS256", typ: "JWT", kid: "k" }, goodP, b64n(32))), "signature is"), "HS256 32-octet sig not length-flagged");
+
+  // JWK curve/kty compatibility, on-curve EC point, RSA parity, alg none, oth, key_ops
+  assert.ok(has(analyzeJWK(JSON.stringify({ kty: "EC", crv: "Ed25519", kid: "x", x: b64n(32), y: b64n(32) })), "not an EC curve"), "EC with OKP curve flagged");
+  assert.ok(has(analyzeJWK(JSON.stringify({ kty: "OKP", crv: "P-256", kid: "x", x: b64n(32) })), "not an OKP curve"), "OKP with EC curve flagged");
+  const one = new Uint8Array(32); one[31] = 1;
+  assert.ok(has(analyzeJWK(JSON.stringify({ kty: "EC", crv: "P-256", kid: "x", x: bytesToB64url(one), y: bytesToB64url(one) })), "not on the P-256 curve"), "off-curve EC point flagged");
+  assert.ok(!has(analyzeJWK(JSON.stringify({ kty: "EC", crv: "P-256", kid: "x", x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU", y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0" })), "not on the"), "valid P-256 point accepted");
+  const evenN = new Uint8Array(256).fill(0xb7); evenN[255] = 0xb6;
+  const rsaBad = analyzeJWK(JSON.stringify({ kty: "RSA", kid: "x", n: bytesToB64url(evenN), e: "AQAB", alg: "none", oth: [{ r: "AA" }] }));
+  assert.ok(has(rsaBad, "modulus is even"), "even RSA modulus flagged");
+  assert.ok(has(rsaBad, 'alg "none"'), "JWK alg none flagged");
+  assert.ok(has(rsaBad, "private key material"), "oth private material flagged");
+  assert.ok(has(analyzeJWK(JSON.stringify({ kty: "EC", crv: "P-256", kid: "x", use: "sig", key_ops: ["encrypt", "bogus"], x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU", y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0" })), "key_ops"), "key_ops conflict flagged");
+  assert.ok(has(analyzeJWK('[{"kty":"oct","k":"AA"}]'), "must be a JSON object"), "top-level array JWK flagged");
+  assert.equal(analyze('[{"kty":"oct","k":"AA"}]').kind, "JWK", "array input routed to JWK analysis");
+
+  // JWE key-wrap parameters
+  const jwe = (h, ek = 16, iv = 12, ct = 16, tag = 16) =>
+    textToB64url(JSON.stringify(h)) + "." + b64n(ek) + "." + b64n(iv) + "." + b64n(ct) + "." + b64n(tag);
+  assert.ok(has(analyzeJWE(jwe({ alg: "A128GCMKW", enc: "A128GCM" })), "A128GCMKW requires iv and tag"), "GCMKW missing iv/tag flagged");
+  assert.ok(!analyzeJWE(jwe({ alg: "A128GCMKW", enc: "A128GCM", iv: b64n(12), tag: b64n(16) })).findings.some(x => x.level !== "ok"), "valid GCMKW accepted");
+  assert.ok(has(analyzeJWE(jwe({ alg: "A128KW", enc: "A128GCM" }, 5)), "wrapped key is 5 octets, expected 24"), "KW wrapped length flagged");
+  assert.ok(!analyzeJWE(jwe({ alg: "A128KW", enc: "A128GCM" }, 24)).findings.some(x => x.level !== "ok"), "valid KW accepted");
+  assert.ok(has(analyzeJWE(jwe({ alg: "PBES2-HS256+A128KW", enc: "A128GCM", p2c: 999999999, p2s: b64n(16) }, 24)), "p2c is implausibly large"), "PBES2 huge p2c flagged");
+  assert.ok(has(analyzeJWE(jwe({ alg: "ECDH-ES", enc: "A128GCM", epk: { kty: "EC", crv: "Ed25519", x: "AA", y: "AA" } }, 0)), "epk"), "ECDH epk curve mismatch flagged");
+
+  // Terminal escape injection through token-controlled finding text
+  const esc = analyzeJWT(tok({ alg: "\u001b[31mPWNED\u001b[0m", typ: "JWT" }, goodP));
+  assert.ok(!esc.findings.some(x => x.message.includes("\u001b")), "control chars stripped from findings");
+  assert.ok(!core.reportText(esc).includes("\u001b"), "control chars stripped from report");
+
+  // Error results carry score 0 and a critical finding, never an empty clean view
+  const bad = analyze("hello");
+  assert.equal(bad.score, 0, "malformed input scores 0");
+  assert.ok(bad.findings.some(x => x.level === "critical"), "malformed input has critical finding");
+
+  // Bearer prefix paste (Authorization header) works for analyze and verify
+  const signed = await signHS({ alg: "HS256", typ: "JWT" }, goodP, "s3cret");
+  assert.equal(analyze("Bearer " + signed).payload.sub, "1", "Bearer prefix analyzed");
+  assert.equal((await verifyHS("Bearer " + signed, "s3cret")).valid, true, "Bearer prefix verified");
+
+  // Verify fails closed instead of throwing or accepting duplicate payload keys
+  assert.equal((await verifyHS("!!!.eA.eA", "s")).valid, false, "verifyHS bad header returns invalid");
+  assert.match((await verifyHS("!!!.eA.eA", "s")).reason, /base64url|JSON/, "verifyHS bad header reason");
+  const dupPayloadInput = signed.split(".")[0] + "." + textToB64url('{"sub":"user","sub":"admin"}');
+  const hmac = await crypto.subtle.importKey("raw", new TextEncoder().encode("s3cret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const dupSig = await crypto.subtle.sign("HMAC", hmac, new TextEncoder().encode(dupPayloadInput));
+  const dupVerify = await verifyHS(dupPayloadInput + "." + bytesToB64url(new Uint8Array(dupSig)), "s3cret");
+  assert.equal(dupVerify.valid, false, "duplicate payload keys refused even with valid signature");
+  assert.match(dupVerify.reason, /[Dd]uplicate/, "duplicate payload reason");
+  const badKey = await verifyAsymmetric(tok({ alg: "ES256" }, goodP), "{not json");
+  assert.equal(badKey.valid, false, "bad key returns invalid instead of throwing");
+  assert.match(badKey.reason, /key/i, "bad key reason");
+  assert.equal((await verifyHS(signed, 123)).valid, false, "non-string secret refused");
+
+  // Ed25519 feature: generate, PEM roundtrip, verify EdDSA token
+  const ed = await generateJWK("Ed25519");
+  assert.equal(ed.publicJwk.kty, "OKP"); assert.equal(ed.publicJwk.crv, "Ed25519");
+  const edPem = await jwkToPem(ed.publicJwk);
+  assert.match(edPem, /BEGIN PUBLIC KEY/, "Ed25519 JWK to PEM");
+  assert.equal((await pemToJwk(edPem, "EdDSA")).x, ed.publicJwk.x, "Ed25519 PEM to JWK roundtrip");
+  const edPriv = await crypto.subtle.importKey("jwk", ed.privateJwk, { name: "Ed25519" }, false, ["sign"]);
+  const edInput = textToB64url('{"alg":"EdDSA","typ":"JWT"}') + "." + textToB64url(JSON.stringify(goodP));
+  const edSig = await crypto.subtle.sign({ name: "Ed25519" }, edPriv, new TextEncoder().encode(edInput));
+  const edToken = edInput + "." + bytesToB64url(new Uint8Array(edSig));
+  assert.equal((await verifyAsymmetric(edToken, ed.publicJwk)).valid, true, "EdDSA verify with JWK");
+  assert.equal((await verifyAsymmetric(edToken, edPem)).valid, true, "EdDSA verify with PEM");
+  assert.equal((await verifyAsymmetric(edInput + "." + (edToken.split(".")[2][0] === "A" ? "B" : "A") + edToken.split(".")[2].slice(1), ed.publicJwk)).valid, false, "EdDSA tampered signature rejected");
+  let threw = false; try { await generateJWK("bogus"); } catch { threw = true; }
+  assert.ok(threw, "unknown generateJWK kind refused");
+
+  // Policy shape hardening
+  assert.ok(checkClaimPolicy({ iss: "i" }, { required: "iss" }).some(x => x.level === "critical" && /required must be an array/.test(x.message)), "policy required string refused");
+  assert.ok(checkClaimPolicy({ iss: "i" }, null).some(x => x.level === "critical"), "null policy fails closed");
+  assert.ok(checkClaimPolicy({ iss: null }, { required: ["iss"] }).some(x => /requires claim "iss"/.test(x.message)), "null required claim counts missing");
+
+  // Risky privilege claims with string/number truthy values
+  assert.ok(core.riskyClaims({ admin: "true" }).length >= 1, "admin string true flagged");
+  assert.ok(core.riskyClaims({ is_admin: 1 }).length >= 1, "is_admin 1 flagged");
+
+  // b64 header parameter type and crit consistency
+  assert.ok(has(analyzeJWT(tok({ alg: "HS256", b64: "false" }, goodP, b64n(32))), "b64 must be a boolean"), "b64 string flagged");
+  assert.ok(has(analyzeJWT(tok({ alg: "HS256", b64: false, crit: ["exp"], exp: 1 }, goodP, b64n(32))), "crit must list b64"), "b64=false without crit b64 flagged");
+
+  // Diff: redaction, same-kid alg/use change, no-kid rotation
+  const dJwk = diffTokens(tok({ alg: "HS256" }, goodP), tok({ alg: "HS256", jwk: { kty: "oct", k: "c2VjcmV0LXZhbHVl" } }, goodP));
+  assert.ok(!JSON.stringify(dJwk).includes("c2VjcmV0LXZhbHVl"), "diff does not echo embedded key material");
+  const dAlg = diffTokens('{"keys":[{"kty":"RSA","kid":"a","n":"abc","e":"AQAB","alg":"RS256","use":"sig"}]}',
+                          '{"keys":[{"kty":"RSA","kid":"a","n":"abc","e":"AQAB","alg":"PS256","use":"enc"}]}');
+  assert.ok(dAlg.changes.length >= 1, "same-kid alg/use change detected");
+  const dNoKid = diffTokens('{"keys":[{"kty":"RSA","n":"abc","e":"AQAB"}]}', '{"keys":[{"kty":"RSA","n":"xyz","e":"AQAB"}]}');
+  assert.ok(dNoKid.changes.length >= 1 && !JSON.stringify(dNoKid).includes("xyz"), "no-kid rotation detected without echo");
+
+  // JWKS fetch: redirect downgrade and invalid timeout refused
+  let msg = "";
+  try {
+    await fetchJWKS("https://issuer.example/jwks.json", { fetchImpl: async () => ({ ok: true, status: 200, url: "http://evil.example/jwks.json", headers: { get: () => null }, text: async () => '{"keys":[]}' }) });
+  } catch (e) { msg = e.message; }
+  assert.match(msg, /redirect|https/i, "JWKS redirect downgrade refused");
+  msg = "";
+  try { await fetchJWKS("https://issuer.example/jwks.json", { timeoutMs: 0, fetchImpl: async () => { throw new Error("must not fetch"); } }); }
+  catch (e) { msg = e.message; }
+  assert.match(msg, /timeout/i, "JWKS invalid timeout refused");
+  console.log("cycle13 core ok");
+}
+
+// Cycle 13 CLI + Python hardening (spawned; python skipped only if python3 absent)
+{
+  const { spawnSync } = await import("node:child_process");
+  const cli = new URL("../cli/jose-lab.mjs", import.meta.url).pathname;
+  const good = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiaXNzIjoiaSIsImF1ZCI6ImFwaSIsImV4cCI6NDEwMjQ0NDgwMH0." + "A".repeat(43);
+  let r = spawnSync(process.execPath, [cli, good, "--file", "README.md"], { encoding: "utf8" });
+  assert.equal(r.status, 2, "CLI positional plus --file is a usage error");
+  r = spawnSync(process.execPath, [cli, "--file", "-"], { input: good, encoding: "utf8" });
+  assert.equal(r.status, 0, "CLI reads token from stdin with --file -");
+  r = spawnSync(process.execPath, [cli, "-"], { input: "Bearer " + good, encoding: "utf8" });
+  assert.equal(r.status, 0, "CLI reads Bearer token from stdin with -");
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync("/tmp/jose-lab-policy-array.json", "[]");
+  r = spawnSync(process.execPath, [cli, good, "--policy", "/tmp/jose-lab-policy-array.json"], { encoding: "utf8" });
+  assert.equal(r.status, 2, "CLI non-object policy is a usage error");
+  const py = spawnSync("python3", ["-m", "unittest", "discover", "-s", "tests", "-p", "test_python.py"], { encoding: "utf8" });
+  if (py.error && py.error.code === "ENOENT") console.log("python3 not found, Python tests skipped");
+  else assert.equal(py.status, 0, "Python tests pass:\n" + py.stdout + py.stderr);
+  console.log("cycle13 cli/python ok");
+}
