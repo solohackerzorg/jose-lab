@@ -113,6 +113,18 @@ def analyze_jwt(token, now=None):
                          "message": "header embeds a jwk; accepting an "
                                     "attacker supplied key is a signature bypass",
                          "rfc": "RFC 8725 section 3.5"})
+    for _name, _want in (("x5t", 20), ("x5t#S256", 32)):
+        if _name in header:
+            _v = header[_name]
+            try:
+                _ok = isinstance(_v, str) and len(_b64(_v)) == _want
+            except (ValueError, binascii.Error):
+                _ok = False
+            if not _ok:
+                findings.append({"level": "high",
+                                 "message": f"{_name} must be the base64url "
+                                            f"{_want} octet certificate thumbprint",
+                                 "rfc": "RFC 7515 sections 4.1.7 and 4.1.8"})
     if header.get("x5c"):
         findings.append({"level": "medium",
                          "message": "header embeds x5c certificates; validate "
@@ -199,6 +211,24 @@ def analyze_jwt(token, now=None):
         elif claim == "nbf" and value > now:
             findings.append({"level": "medium",
                              "message": "token is not valid yet (nbf)"})
+    for claim in ("auth_time", "updated_at"):
+        if claim in payload:
+            _v = payload[claim]
+            if isinstance(_v, bool) or not isinstance(_v, (int, float)) \
+                    or not math.isfinite(_v):
+                findings.append({"level": "high",
+                                 "message": f"{claim} must be a finite "
+                                            "NumericDate number"})
+    if str(header.get("typ") or "").lower() == "at+jwt":
+        _missing = [c for c in ("iss", "exp", "aud", "sub", "client_id",
+                                "iat", "jti")
+                    if payload.get(c) in (None, "")]
+        if _missing:
+            findings.append({"level": "high",
+                             "message": "typ is at+jwt but required RFC 9068 "
+                                        "claims are missing: "
+                                        + ", ".join(_missing),
+                             "rfc": "RFC 9068 section 2.2"})
     for claim in ("iss", "sub", "jti"):
         if claim in payload and (not isinstance(payload[claim], str)
                                  or not payload[claim]):

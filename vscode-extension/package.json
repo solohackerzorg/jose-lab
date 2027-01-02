@@ -2,7 +2,7 @@
   "name": "jose-lab",
   "displayName": "JOSE Lab: JWT, JWE and JWK Auditor",
   "description": "Decode and audit JWT, JWE and JWK material locally in VS Code. Duplicate keys, crit, NumericDate, PBES2 and AES-GCM checks.",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "publisher": "solohackerzorg",
   "license": "MIT",
   "icon": "icon.png",

@@ -404,3 +404,62 @@ console.log(`cycle2 ok, total ${n} tests passed`);
   else assert.equal(py.status, 0, "Python tests pass:\n" + py.stdout + py.stderr);
   console.log("cycle13 cli/python ok");
 }
+
+// Cycle 18: alg/kty/crv binding, x5t, stray JWE params, diff redaction, at+jwt, JWKS verify
+{
+  const core = await import("../docs/core.js");
+  const gx = "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY", gy = "T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU";
+  const ec = { kty: "EC", crv: "P-256", x: gx, y: gy, kid: "a" };
+  assert.ok(core.analyzeJWK(JSON.stringify({ ...ec, use: "sig", alg: "Ed25519" })).score < 100, "EC key labelled Ed25519 flagged");
+  assert.ok(core.analyzeJWK(JSON.stringify({ kty: "OKP", crv: "X25519", x: "A".repeat(43), use: "sig", alg: "EdDSA", kid: "a" })).score < 100, "X25519 signing key flagged");
+  assert.ok(core.analyzeJWK(JSON.stringify({ kty: "OKP", crv: "Ed25519", x: "A".repeat(43), use: "enc", alg: "ECDH-ES", kid: "a" })).score < 100, "Ed25519 encryption key flagged");
+  assert.ok(core.analyzeJWK(JSON.stringify({ ...ec, use: "enc", alg: "RSA-OAEP" })).score < 100, "EC key labelled RSA-OAEP flagged");
+  const pair384 = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-384" }, true, ["sign", "verify"]);
+  const ec384 = await crypto.subtle.exportKey("jwk", pair384.publicKey);
+  assert.ok(core.analyzeJWK(JSON.stringify({ ...ec384, alg: "ES256", use: "sig", kid: "a" })).score < 100, "P-384 key labelled ES256 flagged");
+  assert.equal(core.analyzeJWK(JSON.stringify({ ...ec384, alg: "ES384", use: "sig", kid: "a" })).score, 100, "P-384 ES384 stays clean");
+  const badX5t = core.textToB64url(JSON.stringify({ alg: "RS256", typ: "JWT", x5t: "!!!", "x5t#S256": "AA" })) + "." +
+    core.textToB64url(JSON.stringify({ iss: "https://i.example", aud: "api", sub: "u", exp: 4102444800, iat: 1700000000 })) + "." + core.bytesToB64url(new Uint8Array(256));
+  assert.ok(core.analyzeJWT(badX5t).findings.some(f => /x5t/.test(f.message)), "malformed x5t flagged");
+  const stray = core.textToB64url(JSON.stringify({ alg: "RSA-OAEP", enc: "A256GCM", p2c: 1, iv: "AA", tag: "AA", apu: "AA" })) + "." +
+    [256, 12, 16, 16].map(n => core.bytesToB64url(new Uint8Array(n).fill(7))).join(".");
+  assert.ok(core.analyzeJWE(stray).findings.some(f => /p2c|iv|apu/.test(f.message) && f.level !== "ok"), "stray JWE header params flagged");
+  const mk = p => core.textToB64url('{"alg":"HS256","typ":"JWT"}') + "." + core.textToB64url(JSON.stringify(p)) + ".eA";
+  const diff = core.diffTokens(mk({ sub: "u", user: { password: "hunter2secret" }, access_token: "abc123tokenvalue" }),
+                               mk({ sub: "u", user: { password: "otherpass" }, access_token: "zzz999tokenvalue" }));
+  assert.ok(!diff.summary.join(" ").includes("hunter2secret") && !diff.summary.join(" ").includes("abc123tokenvalue"), "diff redacts nested secrets and tokens");
+  const atJwt = core.textToB64url('{"alg":"RS256","typ":"at+jwt"}') + "." +
+    core.textToB64url(JSON.stringify({ iss: "https://i.example", aud: "api", exp: 4102444800 })) + "." + core.bytesToB64url(new Uint8Array(256));
+  assert.ok(core.analyzeJWT(atJwt).findings.some(f => /9068|client_id/.test(f.message)), "at+jwt missing RFC 9068 claims flagged");
+  const authTime = core.textToB64url('{"alg":"RS256","typ":"JWT"}') + "." +
+    core.textToB64url(JSON.stringify({ iss: "https://i.example", aud: "api", sub: "u", exp: 4102444800, iat: 1700000000, auth_time: "yesterday" })) + "." + core.bytesToB64url(new Uint8Array(256));
+  assert.ok(core.analyzeJWT(authTime).findings.some(f => /auth_time/.test(f.message)), "string auth_time flagged");
+  // Feature: verify a token against a JWKS, selecting by kid, fail closed
+  const { publicJwk, privateJwk } = await core.generateJWK("Ed25519");
+  const priv = await crypto.subtle.importKey("jwk", privateJwk, { name: "Ed25519" }, false, ["sign"]);
+  const signingInput = core.textToB64url(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: "key-1" })) + "." +
+    core.textToB64url(JSON.stringify({ sub: "u", exp: 4102444800 }));
+  const sig = await crypto.subtle.sign("Ed25519", priv, new TextEncoder().encode(signingInput));
+  const signed = signingInput + "." + core.bytesToB64url(new Uint8Array(sig));
+  const jwks = { keys: [{ ...publicJwk, kid: "other" }, { ...publicJwk, kid: "key-1" }] };
+  const verified = await core.verifyWithJWKS(signed, jwks);
+  assert.equal(verified.valid, true, "verifyWithJWKS selects kid and verifies");
+  assert.equal(verified.kid, "key-1");
+  assert.equal((await core.verifyWithJWKS(signed, { keys: [{ ...publicJwk, kid: "nope" }] })).valid, false, "unknown kid fails closed");
+  assert.equal((await core.verifyWithJWKS(signed, { keys: [{ kty: "oct", k: "c2VjcmV0", kid: "key-1" }] })).valid, false, "oct key in JWKS refused");
+  const tampered = signingInput + "." + core.bytesToB64url(new Uint8Array(64));
+  assert.equal((await core.verifyWithJWKS(tampered, jwks)).valid, false, "bad signature fails");
+  // JWKS fetch body cap enforced while streaming, not after full download
+  let cancelled = false;
+  const bigBody = new ReadableStream({ pull(ctrl) { ctrl.enqueue(new TextEncoder().encode("x".repeat(65536))); },
+    cancel() { cancelled = true; } });
+  let msg = "";
+  try {
+    await core.fetchJWKS("https://issuer.example/jwks.json", { maxBytes: 1000, fetchImpl: async () => ({
+      ok: true, status: 200, url: "https://issuer.example/jwks.json", headers: { get: () => null }, body: bigBody,
+      text: async () => { throw new Error("text() must not be used when a stream is available"); } }) });
+  } catch (e) { msg = e.message; }
+  assert.match(msg, /larger than 1000/, "streaming JWKS cap enforced");
+  assert.equal(cancelled, true, "oversized JWKS stream cancelled");
+  console.log("cycle18 core ok");
+}

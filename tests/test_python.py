@@ -61,3 +61,24 @@ class AnalyzeJwtHardening(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Cycle18Parity(unittest.TestCase):
+    def messages(self, result):
+        return " | ".join(f["message"] for f in result["findings"])
+
+    def test_bad_x5t_flagged(self):
+        result = analyze_jwt(tok({"alg": "RS256", "typ": "JWT", "x5t": "!!!",
+                                  "x5t#S256": "AA"}, GOOD, "A" * 342))
+        self.assertIn("x5t", self.messages(result))
+
+    def test_string_auth_time_flagged(self):
+        result = analyze_jwt(tok({"alg": "RS256", "typ": "JWT"},
+                                 {**GOOD, "auth_time": "yesterday"}, "A" * 342))
+        self.assertIn("auth_time", self.messages(result))
+
+    def test_at_jwt_missing_claims_flagged(self):
+        result = analyze_jwt(tok({"alg": "RS256", "typ": "at+jwt"},
+                                 {"iss": "https://i.example", "aud": "api",
+                                  "exp": 4102444800}, "A" * 342))
+        self.assertIn("9068", self.messages(result))

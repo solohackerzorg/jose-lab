@@ -36,6 +36,7 @@ Nothing you paste leaves your browser. Analysis runs entirely in local JavaScrip
 - Algorithm binding mistakes such as an RSA key bound to an HMAC algorithm
 - Empty key sets, missing required members and invalid base64url key material never score clean
 - EC/OKP curve mismatches, EC points that are not on their named curve, even RSA moduli, `alg: "none"` key bindings, `oth` private material and `use`/`key_ops` conflicts
+- Full alg/kty/crv binding: ES curve matching (P-384 labelled ES256), Ed25519/Ed448 and JWE key-management families, OKP curve purpose (X25519 cannot sign, Ed25519 cannot encrypt), malformed `x5t`/`x5t#S256` thumbprints
 
 ## Tools
 
@@ -46,8 +47,8 @@ Nothing you paste leaves your browser. Analysis runs entirely in local JavaScrip
 - **x5c and nested JWT** leaf certificate validity dates parsed from DER, nested tokens flagged for separate audit.
 - **Attack library** alg none, duplicate keys, kid traversal and SQL injection, crit bypass, embedded jwk and key confusion setup, each with the lesson and defense.
 - **Shareable findings** a link that carries findings only, never the token, claims or key material.
-- **Live JWKS fetch** enter an issuer JWKS URL to fetch and analyze its keys, with key rotation (added/removed `kid`) against the previous fetch. Honest CORS limit: if the issuer does not send `Access-Control-Allow-Origin` for the page, the browser blocks the read and JOSE Lab says so, with paste-the-JSON as fallback. Plaintext http key URLs are refused except localhost.
-- **Token diff** compare two tokens or key sets: header, payload, `kid`, same-`kid` key material rotation and `alg`/`use` changes, and score changes. Embedded key material is redacted in diff output.
+- **Live JWKS fetch and verify** enter an issuer JWKS URL to fetch and analyze its keys, with key rotation (added/removed `kid`) against the previous fetch, then verify the main-input token against the fetched key set selected by `kid`. Verification fails closed on unknown or duplicate `kid`, symmetric/private or encryption-labelled keys, and refuses HMAC/`none` tokens. Honest CORS limit: if the issuer does not send `Access-Control-Allow-Origin` for the page, the browser blocks the read and JOSE Lab says so, with paste-the-JSON as fallback. Plaintext http key URLs are refused except localhost.
+- **Token diff** compare two tokens or key sets: header, payload, `kid`, same-`kid` key material rotation and `alg`/`use` changes, and score changes. Embedded key material, nested secrets and token claims are redacted in diff output.
 - **Local history** opt-in, off by default. When enabled, the last 20 analyzed inputs are kept in browser localStorage on your device only, with one-click restore and clear.
 - **Theme, shortcuts, command palette** light/dark theme, `Ctrl/Cmd+K` command palette with arrow-key navigation, `Ctrl+Enter` to analyze, `Alt+T` for theme. Skip link, labelled controls, visible focus and screen-reader announcements for score and findings.
 - **Robustness** fuzz-tested analyzer: malformed, deeply nested and oversized inputs are rejected with findings instead of crashing. A 2,000-key JWKS analyzes in well under a second.

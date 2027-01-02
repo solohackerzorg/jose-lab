@@ -173,6 +173,9 @@ function checkHeaderCommon(header, findings, kind) {
   if (header.jku || header.x5u) findings.push(f("high","Header carries jku/x5u. Never fetch keys from a URL supplied by the token itself. Pin trusted key sources server side."));
   if (header.jwk) findings.push(f("critical","Header embeds a jwk. Accepting an attacker supplied key is a classic signature bypass. Ignore embedded keys unless the key is pinned and verified out of band."));
   if (header.x5c) findings.push(f("medium","Header embeds x5c certificates. Validate the full chain to a trusted root, do not trust the leaf alone."));
+  for (const [name, want] of [["x5t", 20], ["x5t#S256", 32]])
+    if (header[name] !== undefined && (typeof header[name] !== "string" || safeLen(header[name]) !== want))
+      findings.push(f("high",`${name} must be the base64url ${name === "x5t" ? "SHA-1 (20 octet)" : "SHA-256 (32 octet)"} thumbprint of the signing certificate. A malformed thumbprint can never match a real certificate; reject it instead of ignoring it.`));
   checkCrit(header, findings);
 }
 
@@ -250,6 +253,13 @@ export function analyzeJWT(token, nowSeconds = Math.floor(Date.now() / 1000)) {
       findings.push(f("high","nbf is after exp, so the token can never be valid. Reject inconsistent NumericDate claims."));
     if (typeof payload.iat === "number" && typeof payload.exp === "number" && payload.iat > payload.exp)
       findings.push(f("high","iat is after exp, so the token was issued already expired. Reject inconsistent NumericDate claims."));
+    for (const claim of ["auth_time","updated_at"])
+      if (claim in payload && (typeof payload[claim] !== "number" || !Number.isFinite(payload[claim])))
+        findings.push(f("high",`${claim} must be a finite NumericDate number, found ${JSON.stringify(payload[claim])}. String dates break freshness checks that compare it with the current time.`));
+    if (String(header?.typ || "").toLowerCase() === "at+jwt") {
+      const missing = ["iss","exp","aud","sub","client_id","iat","jti"].filter(c => payload[c] === undefined || payload[c] === null || payload[c] === "");
+      if (missing.length) findings.push(f("high",`typ is at+jwt but required RFC 9068 access token claims are missing: ${missing.join(", ")}. Resource servers must reject access tokens without them.`));
+    }
     findings.push(...detectNestedJWT(header,payload));
     findings.push(...riskyClaims(payload));
   }
@@ -328,6 +338,12 @@ export function analyzeJWE(token) {
     }
     if (typeof header.alg === "string" && header.alg !== "dir" && header.alg !== "ECDH-ES" && !isKw && !isGcmKw && JWE_ALGS.includes(header.alg) && sizes.encryptedKey === 0)
       findings.push(f("high",`alg ${header.alg} needs a wrapped content encryption key, but the encrypted key part is empty.`));
+    const strayParams = [];
+    if (!String(header.alg || "").startsWith("PBES2")) strayParams.push(...["p2c","p2s"].filter(n => header[n] !== undefined));
+    if (!isGcmKw) strayParams.push(...["iv","tag"].filter(n => header[n] !== undefined));
+    if (!String(header.alg || "").startsWith("ECDH-ES")) strayParams.push(...["apu","apv"].filter(n => header[n] !== undefined));
+    if (strayParams.length)
+      findings.push(f("high",`Header carries ${strayParams.join(", ")} but alg is ${header.alg}. Algorithm-specific parameters on the wrong alg mean the sender and decryptor disagree about how this JWE was produced; reject it instead of ignoring them.`));
     for (const name of ["apu","apv"])
       if (header[name] !== undefined && (typeof header[name] !== "string" || safeLen(header[name]) < 0))
         findings.push(f("high",`${name} must be a base64url string (RFC 7518 section 4.6).`));
@@ -434,11 +450,33 @@ export function analyzeJWK(text) {
       const want = {"Ed25519":32,"X25519":32,"Ed448":57,"X448":56}[key.crv];
       if (want && safeLen(key.x) !== want) findings.push(f("critical",`${at}OKP x is ${safeLen(key.x)} octets, expected ${want} for ${key.crv}. Reject malformed points.`));
     }
-    if (typeof key.alg === "string" && JWS_ALGS.includes(key.alg)) {
-      const family = key.alg.startsWith("HS") ? "oct" : /^(RS|PS)/.test(key.alg) ? "RSA" : key.alg.startsWith("ES") ? "EC" : key.alg === "EdDSA" ? "OKP" : null;
-      if (family && key.kty !== family && !(key.kty === "RSA" && key.alg.startsWith("HS")))
-        findings.push(f("critical",`${at}binds a ${key.kty} key to alg ${key.alg}, which needs a ${family} key. That mismatch is the key confusion pattern; bind each key to one algorithm family.`));
+    if (typeof key.alg === "string" && (JWS_ALGS.includes(key.alg) || JWE_ALGS.includes(key.alg))) {
+      const a = key.alg;
+      const need = a.startsWith("HS") || /^(A(128|192|256)(KW|GCMKW)|dir|PBES2-)/.test(a) ? "oct"
+        : /^(RS|PS|RSA)/.test(a) ? "RSA"
+        : a.startsWith("ES") ? "EC"
+        : a.startsWith("ECDH-ES") ? "EC or OKP"
+        : ["EdDSA","Ed25519","Ed448"].includes(a) ? "OKP" : null;
+      const ktyOk = need === "EC or OKP" ? ["EC","OKP"].includes(key.kty) : key.kty === need;
+      if (need && !ktyOk && !(key.kty === "RSA" && a.startsWith("HS")))
+        findings.push(f("critical",`${at}binds a ${key.kty} key to alg ${a}, which needs a ${need} key. That mismatch is the key confusion pattern; bind each key to one algorithm family.`));
+      else if (need) {
+        const curveForAlg = { ES256: "P-256", ES256K: "secp256k1", ES384: "P-384", ES512: "P-521", Ed25519: "Ed25519", Ed448: "Ed448" }[a];
+        if (curveForAlg && key.crv !== curveForAlg)
+          findings.push(f("critical",`${at}binds a ${key.crv} key to alg ${a}, which is defined only for ${curveForAlg}. A verifier honouring this label would use the wrong curve; reject the mismatch.`));
+        if (a === "EdDSA" && !["Ed25519","Ed448"].includes(key.crv))
+          findings.push(f("critical",`${at}binds a ${key.crv} key to alg EdDSA, which needs an Ed25519 or Ed448 key. X25519/X448 are key-agreement curves and cannot sign.`));
+        if (a.startsWith("ECDH-ES") && key.kty === "OKP" && !["X25519","X448"].includes(key.crv))
+          findings.push(f("critical",`${at}binds a ${key.crv} key to alg ${a}. Ed25519/Ed448 are signing curves and cannot do ECDH key agreement; use X25519 or X448.`));
+      }
     }
+    if (key.kty === "OKP" && ["X25519","X448"].includes(key.crv) && (key.use === "sig" || (Array.isArray(key.key_ops) && key.key_ops.some(o => ["sign","verify"].includes(o)))))
+      findings.push(f("critical",`${at}is a ${key.crv} key-agreement key labelled for signing. X25519/X448 cannot produce or verify signatures; fix use/key_ops or the curve.`));
+    if (key.kty === "OKP" && ["Ed25519","Ed448"].includes(key.crv) && key.use === "enc")
+      findings.push(f("critical",`${at}is a ${key.crv} signing key labelled use "enc". Ed25519/Ed448 cannot decrypt or agree keys; fix use or the curve.`));
+    for (const [name, want] of [["x5t", 20], ["x5t#S256", 32]])
+      if (key[name] !== undefined && (typeof key[name] !== "string" || safeLen(key[name]) !== want))
+        findings.push(f("high",`${at}${name} must be the base64url ${want} octet certificate thumbprint. A malformed thumbprint can never match a real certificate.`));
   });
   if (!findings.length) findings.push(f("ok","No structural issues found in this key material."));
   return { kind: "JWK", keys, findings, ...scoreFindings(findings) };
@@ -705,7 +743,7 @@ export async function fetchJWKS(url, options = {}) {
     }
     const declared = Number(response.headers?.get?.("content-length") || 0);
     if (declared > maxBytes) throw new Error(`JWKS document is larger than ${maxBytes} bytes. Refusing oversized key set.`);
-    text = await Promise.race([response.text(), timedOut]);
+    text = await Promise.race([readBodyCapped(response, maxBytes), timedOut]);
   } catch (e) {
     if (e?.name === "AbortError" || /timed out/.test(safeText(e?.message))) throw new Error(`JWKS fetch timed out after ${timeoutMs} ms.`);
     if (/^JWKS (endpoint|document)/.test(safeText(e?.message))) throw e;
@@ -725,18 +763,41 @@ export async function fetchJWKS(url, options = {}) {
   return { url: parsed.toString(), fetchedAt: new Date().toISOString(), keyCount: doc.keys.length, kids, rotation, document: doc, analysis: capFindings(analyzeJWK(text)) };
 }
 
+async function readBodyCapped(response, maxBytes) {
+  const reader = response.body && typeof response.body.getReader === "function" ? response.body.getReader() : null;
+  if (!reader) return response.text();
+  const chunks = []; let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) { try { await reader.cancel(); } catch { /* already closed */ }
+      throw new Error(`JWKS document is larger than ${maxBytes} bytes. Refusing oversized key set.`); }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(total); let off = 0;
+  for (const chunk of chunks) { all.set(chunk, off); off += chunk.length; }
+  return new TextDecoder().decode(all);
+}
 function shortValue(v) {
   if (v === undefined) return undefined;
   let s; try { s = JSON.stringify(v); } catch { s = safeText(v); }
   return s && s.length > 200 ? s.slice(0, 200) + "..." : v;
 }
-const SENSITIVE_DIFF_KEYS = new Set(["jwk","k","d","p","q","dp","dq","qi","oth","password","secret","private_key","client_secret"]);
+const SENSITIVE_DIFF_KEYS = new Set(["jwk","k","d","p","q","dp","dq","qi","oth","password","secret","private_key","client_secret","access_token","refresh_token","id_token","token","api_key","apikey","authorization","cookie","session","pin","otp"]);
+function redactDeep(v, depth = 0) {
+  if (!v || typeof v !== "object" || depth > 10) return v;
+  if (Array.isArray(v)) return v.map(x => redactDeep(x, depth + 1));
+  const out = {};
+  for (const [k, val] of Object.entries(v)) out[k] = SENSITIVE_DIFF_KEYS.has(k.toLowerCase()) ? "(redacted)" : redactDeep(val, depth + 1);
+  return out;
+}
 function diffObjects(label, a, b, changes) {
   const ao = isPlainObject(a) ? a : {}, bo = isPlainObject(b) ? b : {};
   const keys = [...new Set([...Object.keys(ao), ...Object.keys(bo)])].sort();
   for (const k of keys) {
     const path = label + "." + k;
-    const show = v => SENSITIVE_DIFF_KEYS.has(k) ? "(redacted key material)" : shortValue(v);
+    const show = v => SENSITIVE_DIFF_KEYS.has(k.toLowerCase()) ? "(redacted key material)" : shortValue(redactDeep(v));
     if (!(k in ao)) changes.push({ path, type: "added", before: undefined, after: show(bo[k]) });
     else if (!(k in bo)) changes.push({ path, type: "removed", before: show(ao[k]), after: undefined });
     else if (JSON.stringify(ao[k]) !== JSON.stringify(bo[k])) changes.push({ path, type: "changed", before: show(ao[k]), after: show(bo[k]) });
@@ -827,4 +888,28 @@ export function filterCommands(commands, query = "") {
     if (score >= 0) scored.push({ c, score });
   }
   return scored.sort((x, y) => y.score - x.score).map(x => x.c);
+}
+
+export async function verifyWithJWKS(token, jwks) {
+  const parsed = parseTokenForVerify(token);
+  if (parsed.error) return { valid: false, alg: parsed.alg ?? null, kid: null, reason: parsed.error };
+  const alg = parsed.header.alg, kid = typeof parsed.header.kid === "string" ? parsed.header.kid : null;
+  if (!/^(RS|PS|ES)(256|384|512)$/.test(alg || "") && !["EdDSA","Ed25519","Ed448"].includes(alg))
+    return { valid: false, alg, kid, reason: "Only RS, PS, ES and EdDSA tokens can be verified against a JWKS. Refusing HMAC, none and unknown algs so a published key set can never become an HMAC secret." };
+  const keys = Array.isArray(jwks?.keys) ? jwks.keys.filter(isPlainObject) : null;
+  if (!keys || !keys.length) return { valid: false, alg, kid, reason: "JWKS must be an object with a non-empty keys array." };
+  let candidates = kid ? keys.filter(k => k.kid === kid) : keys;
+  if (!candidates.length) return { valid: false, alg, kid, reason: `No key with kid "${sanitizeText(kid)}" in this JWKS. Refusing to guess a different key.` };
+  if (candidates.length > 1) return { valid: false, alg, kid, reason: kid
+    ? `JWKS contains ${candidates.length} keys with kid "${sanitizeText(kid)}". Duplicate kid makes key selection ambiguous; refusing to pick one.`
+    : "Token has no kid and the JWKS has more than one key. Refusing to try every key; add a kid to the token or pin one key." };
+  const key = candidates[0];
+  if (key.kty === "oct" || key.d || key.p || key.q || key.oth)
+    return { valid: false, alg, kid, reason: "Selected JWKS entry carries symmetric or private key material. Refusing to verify with it." };
+  if (key.use !== undefined && key.use !== "sig")
+    return { valid: false, alg, kid, reason: `Selected key is labelled use "${sanitizeText(key.use)}", not "sig". Refusing to verify signatures with an encryption key.` };
+  if (key.alg !== undefined && key.alg !== alg && !(key.alg === "EdDSA" && ["Ed25519","Ed448"].includes(alg)))
+    return { valid: false, alg, kid, reason: `Selected key is bound to alg ${sanitizeText(key.alg)} but the token uses ${sanitizeText(alg)}. Refusing algorithm substitution.` };
+  const result = await verifyAsymmetric(token, key);
+  return { ...result, kid: key.kid ?? kid };
 }
